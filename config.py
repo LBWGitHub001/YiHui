@@ -46,6 +46,8 @@ BRANCH_HIDDEN = tuple(_m['branch_hidden'])
 MERGE_HIDDEN = tuple(_m['merge_hidden'])
 DROPOUT = float(_m['dropout'])
 NUM_CLASSES = int(_m['num_classes'])
+ACTIVATION = str(_m.get('activation', 'relu'))
+NORMALIZATION = str(_m.get('normalization', 'batch'))
 
 # ============================================================
 # 训练参数

@@ -51,6 +51,10 @@ model:
   dropout: 0.3
   # 分类类别数 (正常 0 / 敲击 1)
   num_classes: 2
+  # 激活函数: relu, gelu, leaky_relu, silu, elu, tanh
+  activation: "relu"
+  # 归一化方式: batch (BatchNorm1d), layer (LayerNorm), none
+  normalization: "batch"
 
 # ----------------------------------------------------------
 # 训练参数 — 优化器、调度器、早停等

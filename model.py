@@ -4,14 +4,50 @@ import torch.nn as nn
 from dataset import GROUP_INDICES, FEAT_PER_GROUP
 from config import BRANCH_HIDDEN, MERGE_HIDDEN, DROPOUT, NUM_CLASSES
 
+_ACTIVATIONS = {
+    'relu':        nn.ReLU,
+    'gelu':        nn.GELU,
+    'leaky_relu':  nn.LeakyReLU,
+    'silu':        nn.SiLU,
+    'elu':         nn.ELU,
+    'tanh':        nn.Tanh,
+    'none':        nn.Identity,
+}
 
-def _build_mlp(input_dim, hidden_dims, dropout=DROPOUT):
+_NORMALIZATIONS = {
+    'batch': lambda d: nn.BatchNorm1d(d),
+    'layer': lambda d: nn.LayerNorm(d),
+    'none':  lambda d: nn.Identity(),
+}
+
+
+def get_activation(name):
+    cls = _ACTIVATIONS.get(name, nn.ReLU)
+    if name == 'leaky_relu':
+        return cls(negative_slope=0.01)
+    if name in ('relu', 'silu', 'elu'):
+        return cls(inplace=False)
+    return cls()
+
+
+def get_normalization(name, dim):
+    return _NORMALIZATIONS.get(name, lambda d: nn.BatchNorm1d(d))(dim)
+
+
+def _build_mlp(input_dim, hidden_dims, dropout=0.3,
+               activation='relu', normalization='batch'):
+    """
+    构建可配置 MLP:
+      hidden_dims[-1] 是输出维度, hidden_dims[:-1] 是隐藏层维度.
+      每层: Linear → Norm → Activation → Dropout
+      最后一层仅 Linear.
+    """
     layers = []
     prev_dim = input_dim
     for h_dim in hidden_dims[:-1]:
         layers.append(nn.Linear(prev_dim, h_dim))
-        layers.append(nn.BatchNorm1d(h_dim))
-        layers.append(nn.ReLU(inplace=True))
+        layers.append(get_normalization(normalization, h_dim))
+        layers.append(get_activation(activation))
         if dropout > 0:
             layers.append(nn.Dropout(dropout))
         prev_dim = h_dim
@@ -21,39 +57,50 @@ def _build_mlp(input_dim, hidden_dims, dropout=DROPOUT):
 
 class MultiBranchMLP(nn.Module):
     """
-    4 分支架构:
-      - 加速度分支: 提取 X/Y/Z 加速度幅值特征
-      - 速度分支:   提取 X/Y/Z 速度幅值特征
-      - 脉冲系数分支: 提取 X/Y/Z 脉冲系数统计特征
-      - 速度RMS分支: 提取 X/Y/Z 速度RMS统计特征
-      各分支输出拼接后, 经融合 MLP 得到最终逐点预测.
+    多分支 MLP 架构:
+
+      输入 (B, ws*12)
+        ├── 分支1 ── 加速度幅值 (X/Y/Z) ── MLP ── feat1
+        ├── 分支2 ── 速度幅值   (X/Y/Z) ── MLP ── feat2
+        ├── 分支3 ── 脉冲系数   (X/Y/Z) ── MLP ── feat3
+        └── 分支4 ── 速度RMS    (X/Y/Z) ── MLP ── feat4
+                                          concat
+                                       融合 MLP ── 输出 (B, ws, 2)
+
+    分支数量、分组方式、各分支的层数和维度均可配置。
     """
     def __init__(self, window_size,
                  branch_hidden=BRANCH_HIDDEN,
                  merge_hidden=MERGE_HIDDEN,
-                 dropout=DROPOUT):
+                 dropout=DROPOUT,
+                 activation='relu',
+                 normalization='batch',
+                 group_indices=None):
         super().__init__()
         self.window_size = window_size
-        branch_input_dim = window_size * FEAT_PER_GROUP
+
+        self.group_indices = (group_indices if group_indices is not None
+                              else GROUP_INDICES)
+        self.num_groups = len(self.group_indices)
         self.branch_output_dim = branch_hidden[-1]
 
-        self.branches = nn.ModuleList([
-            _build_mlp(branch_input_dim,
-                       list(branch_hidden) + [self.branch_output_dim],
-                       dropout)
-            for _ in range(len(GROUP_INDICES))
-        ])
+        self.branches = nn.ModuleList()
+        for gi in self.group_indices:
+            branch_input_dim = window_size * len(gi)
+            self.branches.append(
+                _build_mlp(branch_input_dim,
+                           list(branch_hidden) + [self.branch_output_dim],
+                           dropout, activation, normalization)
+            )
 
-        merge_input_dim = len(GROUP_INDICES) * self.branch_output_dim
+        merge_input_dim = self.num_groups * self.branch_output_dim
         merge_dims = list(merge_hidden) + [window_size * NUM_CLASSES]
-        self.merger = _build_mlp(merge_input_dim, merge_dims, dropout)
+        self.merger = _build_mlp(merge_input_dim, merge_dims,
+                                 dropout, activation, normalization)
 
-        self.group_cols = [torch.tensor(gi, dtype=torch.long)
-                           for gi in GROUP_INDICES]
-        self.register_buffer('_group0', self.group_cols[0], persistent=False)
-        self.register_buffer('_group1', self.group_cols[1], persistent=False)
-        self.register_buffer('_group2', self.group_cols[2], persistent=False)
-        self.register_buffer('_group3', self.group_cols[3], persistent=False)
+        self.register_buffer('group_cols_0',
+                             torch.tensor(self.group_indices[0], dtype=torch.long),
+                             persistent=False)
 
     def forward(self, x):
         batch_size = x.size(0)
@@ -61,10 +108,11 @@ class MultiBranchMLP(nn.Module):
 
         branch_outs = []
         for i, branch in enumerate(self.branches):
-            g = x_2d[:, :, self.group_cols[i]]
+            gi = torch.tensor(self.group_indices[i], dtype=torch.long,
+                              device=x.device)
+            g = x_2d.index_select(-1, gi)
             g_flat = g.reshape(batch_size, -1)
-            feat = branch(g_flat)
-            branch_outs.append(feat)
+            branch_outs.append(branch(g_flat))
 
         merged = torch.cat(branch_outs, dim=-1)
         out = self.merger(merged)
