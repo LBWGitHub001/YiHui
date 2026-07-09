@@ -2,10 +2,10 @@ import torch
 import torch.nn as nn
 
 from dataset import GROUP_INDICES, FEAT_PER_GROUP
+from config import BRANCH_HIDDEN, MERGE_HIDDEN, DROPOUT, NUM_CLASSES
 
 
-def _build_mlp(input_dim, hidden_dims, dropout=0.3):
-    """构建 MLP 序列: Linear + BatchNorm1d + ReLU, 最后一层只有 Linear"""
+def _build_mlp(input_dim, hidden_dims, dropout=DROPOUT):
     layers = []
     prev_dim = input_dim
     for h_dim in hidden_dims[:-1]:
@@ -29,13 +29,13 @@ class MultiBranchMLP(nn.Module):
       各分支输出拼接后, 经融合 MLP 得到最终逐点预测.
     """
     def __init__(self, window_size,
-                 branch_hidden=(64, 48),
-                 merge_hidden=(128, 64),
-                 dropout=0.3):
+                 branch_hidden=BRANCH_HIDDEN,
+                 merge_hidden=MERGE_HIDDEN,
+                 dropout=DROPOUT):
         super().__init__()
         self.window_size = window_size
-        branch_input_dim = window_size * FEAT_PER_GROUP  # ws * 3
-        self.branch_output_dim = branch_hidden[-1]        # 48
+        branch_input_dim = window_size * FEAT_PER_GROUP
+        self.branch_output_dim = branch_hidden[-1]
 
         self.branches = nn.ModuleList([
             _build_mlp(branch_input_dim,
@@ -44,8 +44,8 @@ class MultiBranchMLP(nn.Module):
             for _ in range(len(GROUP_INDICES))
         ])
 
-        merge_input_dim = len(GROUP_INDICES) * self.branch_output_dim  # 4 * 48 = 192
-        merge_dims = list(merge_hidden) + [window_size * 2]
+        merge_input_dim = len(GROUP_INDICES) * self.branch_output_dim
+        merge_dims = list(merge_hidden) + [window_size * NUM_CLASSES]
         self.merger = _build_mlp(merge_input_dim, merge_dims, dropout)
 
         self.group_cols = [torch.tensor(gi, dtype=torch.long)
@@ -56,17 +56,16 @@ class MultiBranchMLP(nn.Module):
         self.register_buffer('_group3', self.group_cols[3], persistent=False)
 
     def forward(self, x):
-        # x: (batch, window_size * 12)
         batch_size = x.size(0)
-        x_2d = x.view(batch_size, self.window_size, -1)  # (B, ws, 12)
+        x_2d = x.view(batch_size, self.window_size, -1)
 
         branch_outs = []
         for i, branch in enumerate(self.branches):
-            g = x_2d[:, :, self.group_cols[i]]           # (B, ws, 3)
-            g_flat = g.reshape(batch_size, -1)            # (B, ws*3)
-            feat = branch(g_flat)                         # (B, 48)
+            g = x_2d[:, :, self.group_cols[i]]
+            g_flat = g.reshape(batch_size, -1)
+            feat = branch(g_flat)
             branch_outs.append(feat)
 
-        merged = torch.cat(branch_outs, dim=-1)           # (B, 192)
-        out = self.merger(merged)                          # (B, ws*2)
-        return out.view(batch_size, self.window_size, 2)
+        merged = torch.cat(branch_outs, dim=-1)
+        out = self.merger(merged)
+        return out.view(batch_size, self.window_size, NUM_CLASSES)

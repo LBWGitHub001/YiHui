@@ -3,6 +3,11 @@ import numpy as np
 import torch
 from torch.utils.data import Dataset
 
+from config import (DATA_DIR, DATA_SUBDIR, LABEL_SUBDIR,
+                    DATA_FILE_PATTERN, LABEL_FILE_PATTERN,
+                    CSV_DELIMITER, CSV_SKIPROWS,
+                    WINDOW_SIZE, STRIDE, VOTE_THRESHOLD)
+
 # 12列特征(去掉序号后)分为4组, 每组3个轴(X/Y/Z)
 # [0:3] 加速度幅值, [3:6] 速度幅值,
 # [6,8,10] 脉冲系数, [7,9,11] 速度RMS
@@ -12,12 +17,16 @@ NUM_GROUPS = len(GROUP_INDICES)
 FEAT_PER_GROUP = 3  # X, Y, Z 各一
 
 
-def compute_global_stats(data_dir, file_ids):
+def compute_global_stats(data_dir=DATA_DIR, file_ids=None):
     """计算每组特征各自的全局均值/标准差 (4组 × 3特征)"""
+    if file_ids is None:
+        file_ids = get_all_ids(data_dir)
     collectors = [[] for _ in range(NUM_GROUPS)]
     for fid in file_ids:
-        csv_path = os.path.join(data_dir, 'data', f'{fid}_selected.csv')
-        data = np.loadtxt(csv_path, delimiter=',', skiprows=1)
+        csv_path = os.path.join(data_dir, DATA_SUBDIR,
+                                DATA_FILE_PATTERN.format(fid=fid))
+        data = np.loadtxt(csv_path, delimiter=CSV_DELIMITER,
+                          skiprows=CSV_SKIPROWS)
         values = data[:, 1:].astype(np.float32)
         for g in range(NUM_GROUPS):
             collectors[g].append(values[:, GROUP_INDICES[g]])
@@ -32,17 +41,28 @@ def compute_global_stats(data_dir, file_ids):
     return means, stds
 
 
+def get_all_ids(data_dir=DATA_DIR):
+    return sorted(
+        int(f.split('_')[0])
+        for f in os.listdir(os.path.join(data_dir, DATA_SUBDIR))
+        if f.endswith('_selected.csv')
+    )
+
+
 class KnockDataset(Dataset):
-    def __init__(self, data_dir, file_ids, window_size=32, stride=10,
-                 global_means=None, global_stds=None):
+    def __init__(self, data_dir=DATA_DIR, file_ids=None, window_size=WINDOW_SIZE,
+                 stride=STRIDE, global_means=None, global_stds=None):
         self.samples = []
         self.labels = []
 
-        for fid in file_ids:
-            csv_path = os.path.join(data_dir, 'data', f'{fid}_selected.csv')
-            label_path = os.path.join(data_dir, 'labels', f'{fid}_clean.txt')
+        for fid in (file_ids or []):
+            csv_path = os.path.join(data_dir, DATA_SUBDIR,
+                                    DATA_FILE_PATTERN.format(fid=fid))
+            label_path = os.path.join(data_dir, LABEL_SUBDIR,
+                                      LABEL_FILE_PATTERN.format(fid=fid))
 
-            data = np.loadtxt(csv_path, delimiter=',', skiprows=1)
+            data = np.loadtxt(csv_path, delimiter=CSV_DELIMITER,
+                              skiprows=CSV_SKIPROWS)
             values = data[:, 1:].astype(np.float32)  # 去掉序号列
 
             # 分组归一化: 4组各自用各自的 mean/std
@@ -55,8 +75,8 @@ class KnockDataset(Dataset):
                 g_std = np.where(g_std == 0, 1.0, g_std)
                 values[:, g_cols] = (values[:, g_cols] - g_mean) / g_std
 
-            seg_labels = np.loadtxt(label_path, delimiter=',', skiprows=1,
-                                    dtype=np.int32)
+            seg_labels = np.loadtxt(label_path, delimiter=CSV_DELIMITER,
+                                    skiprows=CSV_SKIPROWS, dtype=np.int32)
             if seg_labels.ndim == 1:
                 seg_labels = seg_labels.reshape(1, -1)
 
@@ -87,26 +107,25 @@ class KnockDataset(Dataset):
     def total_features(self):
         return sum(len(gi) for gi in GROUP_INDICES)  # 12
 
-    @property
-    def group_feat_size(self):
-        """每个分支的输入维度: window_size × FEAT_PER_GROUP"""
-        return None  # 需要在知道 window_size 时计算
 
-
-def interval_vote(predictions, file_ids, data_dir, window_size=32, stride=10):
+def interval_vote(predictions, file_ids, data_dir=DATA_DIR,
+                  window_size=WINDOW_SIZE, stride=STRIDE):
     """区间投票: 逐窗口逐点预测聚合后, 在每个标注区间上投票"""
     results = {}
     pred_idx = 0
 
     for fid in file_ids:
-        csv_path = os.path.join(data_dir, 'data', f'{fid}_selected.csv')
-        label_path = os.path.join(data_dir, 'labels', f'{fid}_clean.txt')
+        csv_path = os.path.join(data_dir, DATA_SUBDIR,
+                                DATA_FILE_PATTERN.format(fid=fid))
+        label_path = os.path.join(data_dir, LABEL_SUBDIR,
+                                  LABEL_FILE_PATTERN.format(fid=fid))
 
-        data = np.loadtxt(csv_path, delimiter=',', skiprows=1)
+        data = np.loadtxt(csv_path, delimiter=CSV_DELIMITER,
+                          skiprows=CSV_SKIPROWS)
         n = len(data)
 
-        seg_labels = np.loadtxt(label_path, delimiter=',', skiprows=1,
-                                dtype=np.int32)
+        seg_labels = np.loadtxt(label_path, delimiter=CSV_DELIMITER,
+                                skiprows=CSV_SKIPROWS, dtype=np.int32)
         if seg_labels.ndim == 1:
             seg_labels = seg_labels.reshape(1, -1)
 
@@ -132,7 +151,7 @@ def interval_vote(predictions, file_ids, data_dir, window_size=32, stride=10):
         for start, end, status in seg_labels:
             s, e = start - 1, end
             if e > s:
-                voted = point_probs[s:e].mean() >= 0.5
+                voted = point_probs[s:e].mean() >= VOTE_THRESHOLD
             else:
                 voted = False
             file_results.append((start, end, int(status), int(voted)))

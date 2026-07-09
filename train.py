@@ -4,12 +4,18 @@ import numpy as np
 import torch
 from torch.utils.data import DataLoader
 
+from config import (DATA_DIR, DATA_SUBDIR, WINDOW_SIZE, STRIDE,
+                    BATCH_SIZE, EPOCHS, LEARNING_RATE, WEIGHT_DECAY,
+                    SEED, TRAIN_RATIO, VAL_RATIO,
+                    EARLY_STOP_PATIENCE, SCHEDULER_FACTOR, SCHEDULER_PATIENCE,
+                    NUM_WORKERS, MODEL_PATH,
+                    BRANCH_HIDDEN, MERGE_HIDDEN, DROPOUT)
 from model import MultiBranchMLP
-from dataset import KnockDataset, interval_vote, compute_global_stats
+from dataset import KnockDataset, interval_vote, compute_global_stats, get_all_ids
 from loss import ce_loss
 
 
-def split_ids(ids, train_r=0.7, val_r=0.15, seed=42):
+def split_ids(ids, train_r=TRAIN_RATIO, val_r=VAL_RATIO, seed=SEED):
     ids = sorted(ids)
     random.seed(seed)
     random.shuffle(ids)
@@ -20,35 +26,22 @@ def split_ids(ids, train_r=0.7, val_r=0.15, seed=42):
 
 
 def main():
-    seed = 42
-    random.seed(seed)
-    np.random.seed(seed)
-    torch.manual_seed(seed)
+    random.seed(SEED)
+    np.random.seed(SEED)
+    torch.manual_seed(SEED)
 
-    data_dir = 'cleaned_data'
-    window_size = 32
-    stride = 10
-    batch_size = 64
-    epochs = 80
-    lr = 1e-3
-    patience = 10
     device = 'cuda' if torch.cuda.is_available() else 'cpu'
 
-    all_ids = sorted(
-        int(f.split('_')[0])
-        for f in os.listdir(os.path.join(data_dir, 'data'))
-        if f.endswith('_selected.csv')
-    )
-    train_ids, val_ids, test_ids = split_ids(all_ids, train_r=0.7, val_r=0.15,
-                                              seed=42)
+    all_ids = get_all_ids()
+    train_ids, val_ids, test_ids = split_ids(all_ids)
 
-    g_means, g_stds = compute_global_stats(data_dir, train_ids)
+    g_means, g_stds = compute_global_stats(DATA_DIR, train_ids)
 
-    train_dataset = KnockDataset(data_dir, train_ids, window_size, stride,
+    train_dataset = KnockDataset(DATA_DIR, train_ids, WINDOW_SIZE, STRIDE,
                                  global_means=g_means, global_stds=g_stds)
-    val_dataset = KnockDataset(data_dir, val_ids, window_size, stride,
+    val_dataset = KnockDataset(DATA_DIR, val_ids, WINDOW_SIZE, STRIDE,
                                global_means=g_means, global_stds=g_stds)
-    test_dataset = KnockDataset(data_dir, test_ids, window_size, stride,
+    test_dataset = KnockDataset(DATA_DIR, test_ids, WINDOW_SIZE, STRIDE,
                                 global_means=g_means, global_stds=g_stds)
 
     labels_arr = train_dataset.labels
@@ -60,26 +53,28 @@ def main():
     print(f'Train knock points: {pos_points}/{total_points} '
           f'({pos_points / total_points * 100:.1f}%)')
 
-    train_loader = DataLoader(train_dataset, batch_size=batch_size,
-                              shuffle=True, num_workers=0)
-    val_loader = DataLoader(val_dataset, batch_size=batch_size, shuffle=False,
-                            num_workers=0)
+    train_loader = DataLoader(train_dataset, batch_size=BATCH_SIZE,
+                              shuffle=True, num_workers=NUM_WORKERS)
+    val_loader = DataLoader(val_dataset, batch_size=BATCH_SIZE, shuffle=False,
+                            num_workers=NUM_WORKERS)
 
-    model = MultiBranchMLP(window_size=window_size,
-                           branch_hidden=(64, 48),
-                           merge_hidden=(128, 64),
-                           dropout=0.3).to(device)
+    model = MultiBranchMLP(window_size=WINDOW_SIZE,
+                           branch_hidden=BRANCH_HIDDEN,
+                           merge_hidden=MERGE_HIDDEN,
+                           dropout=DROPOUT).to(device)
     criterion = ce_loss
-    optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-4)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=LEARNING_RATE,
+                                  weight_decay=WEIGHT_DECAY)
     scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(
-        optimizer, mode='min', factor=0.5, patience=5
+        optimizer, mode='min', factor=SCHEDULER_FACTOR,
+        patience=SCHEDULER_PATIENCE
     )
 
     best_val_loss = float('inf')
     best_epoch = 0
     no_improve = 0
 
-    for epoch in range(1, epochs + 1):
+    for epoch in range(1, EPOCHS + 1):
         model.train()
         train_loss = 0.0
         for x, y in train_loader:
@@ -120,11 +115,11 @@ def main():
             best_val_loss = val_loss
             best_epoch = epoch
             no_improve = 0
-            torch.save(model.state_dict(), 'best_model.pth')
+            torch.save(model.state_dict(), MODEL_PATH)
         else:
             no_improve += 1
 
-        if no_improve >= patience:
+        if no_improve >= EARLY_STOP_PATIENCE:
             print(f'Early stopping at epoch {epoch}')
             break
 
@@ -132,14 +127,14 @@ def main():
 
     # --- 测试集评估 ---
     print('\n=== Test Evaluation ===')
-    model.load_state_dict(torch.load('best_model.pth', weights_only=True))
+    model.load_state_dict(torch.load(MODEL_PATH, weights_only=True))
     model.eval()
 
     test_loss = 0.0
     test_correct = 0
     test_total = 0
-    test_loader = DataLoader(test_dataset, batch_size=batch_size, shuffle=False,
-                             num_workers=0)
+    test_loader = DataLoader(test_dataset, batch_size=BATCH_SIZE, shuffle=False,
+                             num_workers=NUM_WORKERS)
     with torch.no_grad():
         for x, y in test_loader:
             x, y = x.to(device), y.to(device)
@@ -158,16 +153,17 @@ def main():
     all_preds = []
     with torch.no_grad():
         for fid in test_ids:
-            ds = KnockDataset(data_dir, [fid], window_size, stride)
-            loader = DataLoader(ds, batch_size=batch_size, shuffle=False,
-                                num_workers=0)
+            ds = KnockDataset(DATA_DIR, [fid], WINDOW_SIZE, STRIDE)
+            loader = DataLoader(ds, batch_size=BATCH_SIZE, shuffle=False,
+                                num_workers=NUM_WORKERS)
             for x, _ in loader:
                 x = x.to(device)
                 pred = model(x)
                 all_preds.append(pred.cpu())
 
     all_preds = torch.cat(all_preds, dim=0)
-    results = interval_vote(all_preds, test_ids, data_dir, window_size, stride)
+    results = interval_vote(all_preds, test_ids, DATA_DIR,
+                            WINDOW_SIZE, STRIDE)
 
     total_intervals = 0
     correct_intervals = 0

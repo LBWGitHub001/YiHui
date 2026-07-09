@@ -13,121 +13,111 @@ from pathlib import Path
 import torch
 from torch.utils.data import DataLoader
 
+from config import (DATA_DIR, DATA_SUBDIR, LABEL_SUBDIR,
+                    DATA_FILE_PATTERN, LABEL_FILE_PATTERN,
+                    CSV_DELIMITER, CSV_SKIPROWS,
+                    WINDOW_SIZE, STRIDE, MODEL_PATH, RESULT_DIR,
+                    INFERENCE_BATCH_SIZE, NUM_WORKERS)
 from model import MultiBranchMLP
-from dataset import KnockDataset, interval_vote, compute_global_stats, GROUP_INDICES
+from dataset import (KnockDataset, interval_vote, compute_global_stats,
+                     get_all_ids, GROUP_INDICES)
 from train import split_ids
 
 # 中文字体
 plt.rcParams['font.sans-serif'] = ['DejaVu Sans']
 plt.rcParams['axes.unicode_minus'] = False
 
-RESULT_DIR = Path('results')
-DATA_DIR = 'cleaned_data'
-
 
 def load_model(device='cpu'):
-    model = MultiBranchMLP(window_size=32).to(device)
-    model.load_state_dict(torch.load('best_model.pth', map_location=device,
+    model = MultiBranchMLP(window_size=WINDOW_SIZE).to(device)
+    model.load_state_dict(torch.load(MODEL_PATH, map_location=device,
                                      weights_only=True))
     model.eval()
     return model
 
 
-def get_all_ids():
-    return sorted(
-        int(f.split('_')[0])
-        for f in os.listdir(os.path.join(DATA_DIR, 'data'))
-        if f.endswith('_selected.csv')
-    )
-
-
 def plot_single_file(fid, model, device, save_dir, g_means, g_stds):
     """为单个测试文件生成预测可视化"""
-    window_size = 32
-    stride = 10
-
-    # 加载原始数据 (含序号, 用于绘图)
-    csv_path = os.path.join(DATA_DIR, 'data', f'{fid}_selected.csv')
-    raw = np.loadtxt(csv_path, delimiter=',', skiprows=1)
+    csv_path = os.path.join(DATA_DIR, DATA_SUBDIR,
+                            DATA_FILE_PATTERN.format(fid=fid))
+    raw = np.loadtxt(csv_path, delimiter=CSV_DELIMITER, skiprows=CSV_SKIPROWS)
     values = raw[:, 1:].astype(np.float32)  # (N, 12)
     n_points = len(values)
 
-    # 加载标签
-    label_path = os.path.join(DATA_DIR, 'labels', f'{fid}_clean.txt')
-    seg_labels = np.loadtxt(label_path, delimiter=',', skiprows=1, dtype=np.int32)
+    label_path = os.path.join(DATA_DIR, LABEL_SUBDIR,
+                              LABEL_FILE_PATTERN.format(fid=fid))
+    seg_labels = np.loadtxt(label_path, delimiter=CSV_DELIMITER,
+                            skiprows=CSV_SKIPROWS, dtype=np.int32)
     if seg_labels.ndim == 1:
         seg_labels = seg_labels.reshape(1, -1)
 
-    # 构建点级标签
     point_labels = np.zeros(n_points, dtype=np.int64)
     for start, end, status in seg_labels:
         point_labels[start - 1:end] = int(status)
 
-    # 滑窗推理
-    ds = KnockDataset(DATA_DIR, [fid], window_size, stride,
+    ds = KnockDataset(DATA_DIR, [fid], WINDOW_SIZE, STRIDE,
                       global_means=g_means, global_stds=g_stds)
-    loader = DataLoader(ds, batch_size=64, shuffle=False, num_workers=0)
+    loader = DataLoader(ds, batch_size=INFERENCE_BATCH_SIZE, shuffle=False,
+                        num_workers=NUM_WORKERS)
 
     all_probs = []
     all_logits_list = []
     with torch.no_grad():
         for x, _ in loader:
             x = x.to(device)
-            pred = model(x)                          # (B, ws, 2)
+            pred = model(x)
             all_logits_list.append(pred.cpu().numpy())
-            probs = torch.softmax(pred, dim=-1)      # (B, ws, 2)
+            probs = torch.softmax(pred, dim=-1)
             all_probs.append(probs.cpu().numpy())
 
-    all_probs = np.concatenate(all_probs, axis=0)     # (num_windows, ws, 2)
-    all_logits_raw = np.concatenate(all_logits_list, axis=0)  # (num_windows, ws, 2)
+    all_probs = np.concatenate(all_probs, axis=0)
+    all_logits_raw = np.concatenate(all_logits_list, axis=0)
 
-    # 逐点聚合 (平均重叠窗口的预测)
     point_prob = np.zeros((n_points, 2), dtype=np.float64)
     point_cnt = np.zeros(n_points, dtype=np.float64)
     num_windows = all_probs.shape[0]
     for i in range(num_windows):
-        s = i * stride
-        e = min(s + window_size, n_points)
+        s = i * STRIDE
+        e = min(s + WINDOW_SIZE, n_points)
         length = e - s
         point_prob[s:e] += all_probs[i, :length]
         point_cnt[s:e] += 1
 
     point_prob /= np.maximum(point_cnt[:, None], 1)
-    point_pred = point_prob.argmax(axis=1)            # 逐点预测
+    point_pred = point_prob.argmax(axis=1)
 
-    # 区间投票 — 传入原始 logits（interval_vote 内部自带 sigmoid）
     logits_tensor = torch.from_numpy(all_logits_raw).float()
-    vote_results = interval_vote(logits_tensor, [fid], DATA_DIR, window_size, stride)
+    vote_results = interval_vote(logits_tensor, [fid], DATA_DIR,
+                                 WINDOW_SIZE, STRIDE)
     intervals = vote_results.get(fid, [])
 
     # ---- 绘图 ----
     fig, axes = plt.subplots(4, 1, figsize=(16, 12), sharex=True,
                              gridspec_kw={'height_ratios': [2, 2, 1.5, 1.5]})
     x = np.arange(n_points)
-    colors_accel = ['#38bdf8', '#f472b6', '#34d399']  # X Y Z
+    colors_accel = ['#38bdf8', '#f472b6', '#34d399']
 
-    # Subplot 1: 加速度幅值 (X/Y/Z)
     ax1 = axes[0]
-    accel_cols = [0, 1, 2]  # X/Y/Z 加速度幅值
+    accel_cols = [0, 1, 2]
     labels_axis = ['X', 'Y', 'Z']
     for ci, (col, lbl, clr) in enumerate(zip(accel_cols, labels_axis, colors_accel)):
-        ax1.plot(x, values[:, col], color=clr, linewidth=0.8, alpha=0.9, label=f'{lbl}-accel')
-
-    # 标注异常区域
+        ax1.plot(x, values[:, col], color=clr, linewidth=0.8, alpha=0.9,
+                 label=f'{lbl}-accel')
     for start, end, status in seg_labels:
         if status == 1:
             ax1.axvspan(start - 1, end - 1, alpha=0.12, color='#ef4444')
     ax1.set_ylabel('Acceleration Amp (g)', fontsize=10)
     ax1.legend(loc='upper right', fontsize=8, ncol=3)
-    ax1.set_title(f'File {fid} — Acceleration & Ground Truth Labels', fontsize=13, fontweight='bold')
+    ax1.set_title(f'File {fid} — Acceleration & Ground Truth Labels',
+                  fontsize=13, fontweight='bold')
     ax1.grid(True, alpha=0.2)
     ax1.set_xlim(0, n_points)
 
-    # Subplot 2: 速度幅值 (X/Y/Z)
     ax2 = axes[1]
     vel_cols = [3, 4, 5]
     for ci, (col, lbl, clr) in enumerate(zip(vel_cols, labels_axis, colors_accel)):
-        ax2.plot(x, values[:, col], color=clr, linewidth=0.8, alpha=0.9, label=f'{lbl}-vel')
+        ax2.plot(x, values[:, col], color=clr, linewidth=0.8, alpha=0.9,
+                 label=f'{lbl}-vel')
     for start, end, status in seg_labels:
         if status == 1:
             ax2.axvspan(start - 1, end - 1, alpha=0.12, color='#ef4444')
@@ -136,7 +126,6 @@ def plot_single_file(fid, model, device, save_dir, g_means, g_stds):
     ax2.grid(True, alpha=0.2)
     ax2.set_xlim(0, n_points)
 
-    # Subplot 3: 预测概率 + 预测 vs 真值
     ax3 = axes[2]
     ax3.fill_between(x, 0, point_prob[:, 1], alpha=0.4, color='#fbbf24',
                      label='P(knock=1)')
@@ -146,17 +135,15 @@ def plot_single_file(fid, model, device, save_dir, g_means, g_stds):
     ax3.legend(loc='upper right', fontsize=8)
     ax3.grid(True, alpha=0.2)
 
-    # 画预测错误位置
     errors = point_pred != point_labels
     ax3_twin = ax3.twinx()
-    ax3_twin.fill_between(x, 0, errors.astype(float), alpha=0.25, color='#ef4444',
-                          label='Prediction error', step='mid')
+    ax3_twin.fill_between(x, 0, errors.astype(float), alpha=0.25,
+                          color='#ef4444', label='Prediction error', step='mid')
     ax3_twin.set_ylabel('Error', fontsize=10, color='#ef4444')
     ax3_twin.set_ylim(0, 2)
     ax3_twin.legend(loc='upper left', fontsize=8)
     ax3_twin.tick_params(axis='y', labelcolor='#ef4444')
 
-    # Subplot 4: 预测标签 vs 真值标签
     ax4 = axes[3]
     ax4.fill_between(x, 0.2, 0.8, where=point_labels == 1, alpha=0.7,
                      color='#22c55e', label='Ground Truth', step='mid')
@@ -170,7 +157,6 @@ def plot_single_file(fid, model, device, save_dir, g_means, g_stds):
     ax4.grid(True, alpha=0.2, axis='x')
     ax4.set_xlim(0, n_points)
 
-    # 区间投票结果统计
     correct_votes = sum(1 for _, _, gt, voted in intervals if gt == voted)
     total_votes = len(intervals)
     point_acc = (point_pred == point_labels).mean()
@@ -206,10 +192,10 @@ def plot_summary(results, save_dir):
 
     fig, axes = plt.subplots(1, 2, figsize=(14, 5))
 
-    # 逐点准确率
     colors = ['#22c55e' if a > 0.8 else '#fbbf24' if a > 0.6 else '#ef4444'
               for a in point_accs]
-    axes[0].bar(range(len(fids)), point_accs, color=colors, edgecolor='white', linewidth=0.5)
+    axes[0].bar(range(len(fids)), point_accs, color=colors,
+                edgecolor='white', linewidth=0.5)
     axes[0].axhline(y=np.mean(point_accs), color='#38bdf8', linestyle='--',
                     linewidth=1.5, label=f'Mean: {np.mean(point_accs):.3f}')
     axes[0].set_xticks(range(len(fids)))
@@ -221,10 +207,10 @@ def plot_summary(results, save_dir):
     axes[0].legend(fontsize=9)
     axes[0].grid(True, alpha=0.2, axis='y')
 
-    # 区间投票准确率
     colors2 = ['#22c55e' if a > 0.8 else '#fbbf24' if a > 0.6 else '#ef4444'
                for a in interval_accs]
-    axes[1].bar(range(len(fids)), interval_accs, color=colors2, edgecolor='white', linewidth=0.5)
+    axes[1].bar(range(len(fids)), interval_accs, color=colors2,
+                edgecolor='white', linewidth=0.5)
     axes[1].axhline(y=np.mean(interval_accs), color='#38bdf8', linestyle='--',
                     linewidth=1.5, label=f'Mean: {np.mean(interval_accs):.3f}')
     axes[1].set_xticks(range(len(fids)))
@@ -232,17 +218,19 @@ def plot_summary(results, save_dir):
     axes[1].set_ylim(0, 1.05)
     axes[1].set_ylabel('Interval Vote Accuracy', fontsize=11)
     axes[1].set_xlabel('File ID', fontsize=11)
-    axes[1].set_title('Per-File Interval Vote Accuracy', fontsize=13, fontweight='bold')
+    axes[1].set_title('Per-File Interval Vote Accuracy',
+                      fontsize=13, fontweight='bold')
     axes[1].legend(fontsize=9)
     axes[1].grid(True, alpha=0.2, axis='y')
 
     plt.tight_layout()
-    fig.savefig(save_dir / 'summary.png', dpi=120, bbox_inches='tight', facecolor='white')
+    fig.savefig(save_dir / 'summary.png', dpi=120, bbox_inches='tight',
+                facecolor='white')
     plt.close(fig)
 
-    # 打印文字汇总
     print(f"\n{'='*65}")
-    print(f"{'File':<8} {'Points':<8} {'Point Acc':<12} {'Interval':<16} {'Vote Acc'}")
+    print(f"{'File':<8} {'Points':<8} {'Point Acc':<12} "
+          f"{'Interval':<16} {'Vote Acc'}")
     print(f"{'-'*65}")
     for r in results:
         print(f"{r['fid']:<8} {r['n_points']:<8} "
@@ -264,8 +252,8 @@ def main():
     device = 'cuda' if torch.cuda.is_available() else 'cpu'
     print(f'Device: {device}')
 
-    if not os.path.exists('best_model.pth'):
-        print('Error: best_model.pth not found. Run train.py first.')
+    if not os.path.exists(MODEL_PATH):
+        print(f'Error: {MODEL_PATH} not found. Run train.py first.')
         sys.exit(1)
 
     print('Loading model...')
@@ -274,10 +262,8 @@ def main():
     test_ids = get_all_ids()
     print(f'Files to visualize: {len(test_ids)} (all)')
 
-    # 计算全局统计 (训练集)
     _, _, train_ids_for_stat = split_ids(test_ids)
     g_means, g_stds = compute_global_stats(DATA_DIR, train_ids_for_stat)
-    # 用全部数据算 stats 更稳定
     g_means, g_stds = compute_global_stats(DATA_DIR, test_ids)
 
     save_dir = RESULT_DIR
