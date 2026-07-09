@@ -93,7 +93,7 @@ def plot_single_file(fid, model, device, save_dir, g_means, g_stds):
         point_cnt[s:e] += 1
 
     point_prob /= np.maximum(point_cnt[:, None], 1)
-    point_pred = point_prob.argmax(axis=1)            # 逐点预测
+    point_pred = (point_prob[:, 1] >= 0.7).astype(np.int64)  # 逐点预测，阈值0.7
 
     # 区间投票 — 传入原始 logits（interval_vote 内部自带 sigmoid）
     logits_tensor = torch.from_numpy(all_logits_raw).float()

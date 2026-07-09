@@ -132,7 +132,7 @@ def interval_vote(predictions, file_ids, data_dir, window_size=32, stride=10):
         for start, end, status in seg_labels:
             s, e = start - 1, end
             if e > s:
-                voted = point_probs[s:e].mean() >= 0.5
+                voted = point_probs[s:e].mean() >= 0.7
             else:
                 voted = False
             file_results.append((start, end, int(status), int(voted)))
