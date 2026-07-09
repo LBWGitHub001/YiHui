@@ -115,9 +115,6 @@ def validate_stride_lt_window(cfg):
 def train_and_eval(cfg, data_dir, device, quick=False):
     """用给定配置训练模型，返回验证集 interval vote 准确率"""
     seed = cfg['training']['seed']
-    random.seed(seed)
-    np.random.seed(seed)
-    torch.manual_seed(seed)
 
     window_size = cfg['window']['size']
     stride = cfg['window']['stride']
@@ -264,9 +261,6 @@ def main():
     if args.quick:
         args.trials = min(args.trials, 20)
 
-    random.seed(args.seed)
-    np.random.seed(args.seed)
-
     device = 'cuda' if torch.cuda.is_available() else 'cpu'
     print(f'Device: {device}')
     print(f'Trials: {args.trials}')
@@ -285,6 +279,12 @@ def main():
     history = []
 
     for trial in range(1, args.trials + 1):
+        # 每次试验使用独立种子，确保采样多样性
+        trial_seed = args.seed * 1000 + trial
+        random.seed(trial_seed)
+        np.random.seed(trial_seed)
+        torch.manual_seed(trial_seed)
+
         # 生成配置，确保 stride <= window_size
         cfg = None
         for _ in range(100):  # 最多重试100次

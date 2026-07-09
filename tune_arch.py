@@ -134,10 +134,6 @@ def train_and_eval_arch(cfg, arch_info, data_dir, device, quick=False):
     training = cfg['training']
     seed = training['seed']
 
-    random.seed(seed)
-    np.random.seed(seed)
-    torch.manual_seed(seed)
-
     window_size = cfg['window']['size']
     stride = cfg['window']['stride']
     batch_size = training['batch_size']
@@ -290,9 +286,6 @@ def main():
     if args.quick:
         args.trials = min(args.trials, 15)
 
-    random.seed(args.seed)
-    np.random.seed(args.seed)
-
     device = 'cuda' if torch.cuda.is_available() else 'cpu'
     print(f'Device: {device}')
     print(f'Architecture trials: {args.trials}')
@@ -311,6 +304,12 @@ def main():
     history = []
 
     for trial in range(1, args.trials + 1):
+        # 每次试验使用独立种子，确保采样多样性
+        trial_seed = args.seed * 1000 + trial
+        random.seed(trial_seed)
+        np.random.seed(trial_seed)
+        torch.manual_seed(trial_seed)
+
         cfg, arch_info = sample_arch_config(base_cfg)
 
         print(f'\n{"="*60}')

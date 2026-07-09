@@ -17,8 +17,8 @@ from loss import ce_loss
 
 def split_ids(ids, train_r=TRAIN_RATIO, val_r=VAL_RATIO, seed=SEED):
     ids = sorted(ids)
-    random.seed(seed)
-    random.shuffle(ids)
+    rng = random.Random(seed)
+    rng.shuffle(ids)
     n = len(ids)
     train_end = int(n * train_r)
     val_end = int(n * (train_r + val_r))
