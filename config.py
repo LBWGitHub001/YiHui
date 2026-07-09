@@ -2,12 +2,17 @@
 配置加载模块
 从 config.yaml 读取所有参数，暴露为模块级常量。
 用法: from config import WINDOW_SIZE, BATCH_SIZE, ...
+
+支持通过环境变量 YH_CONFIG_PATH 指定配置文件路径:
+  export YH_CONFIG_PATH=/path/to/my_config.yaml
+  python train.py
 """
 import os
 from pathlib import Path
 import yaml
 
-_CFG_PATH = Path(__file__).parent / 'config.yaml'
+_CFG_PATH = Path(os.environ.get('YH_CONFIG_PATH',
+                                Path(__file__).parent / 'config.yaml'))
 
 with open(_CFG_PATH, 'r', encoding='utf-8') as _f:
     _CFG = yaml.safe_load(_f)

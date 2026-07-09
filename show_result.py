@@ -1,8 +1,18 @@
 #!/usr/bin/env python3
 """训练结果可视化: 加载模型, 对测试集生成逐文件预测 vs 真值对比图"""
 
+import argparse
 import os
 import sys
+
+# 在导入 config 之前解析 --config 参数
+_parser = argparse.ArgumentParser(add_help=False)
+_parser.add_argument('--config', type=str, default=None,
+                     help='指定 YAML 配置文件路径 (默认: config.yaml)')
+_args, _ = _parser.parse_known_args()
+if _args.config is not None:
+    os.environ['YH_CONFIG_PATH'] = _args.config
+
 import numpy as np
 import matplotlib
 matplotlib.use('Agg')
@@ -249,7 +259,11 @@ def plot_summary(results, save_dir):
 
 
 def main():
+    parser = argparse.ArgumentParser(parents=[_parser])
+    parser.parse_args()
+
     device = 'cuda' if torch.cuda.is_available() else 'cpu'
+    print(f'Config: {os.environ.get("YH_CONFIG_PATH", "config.yaml")}')
     print(f'Device: {device}')
 
     if not os.path.exists(MODEL_PATH):

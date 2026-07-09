@@ -1,4 +1,18 @@
+import argparse
 import os
+import sys
+
+# 在导入 config 之前解析 --config 参数，设置环境变量
+_parser = argparse.ArgumentParser(
+    description='敲击检测模型训练',
+    add_help=False,  # 延迟到 main 再显示完整帮助
+)
+_parser.add_argument('--config', type=str, default=None,
+                     help='指定 YAML 配置文件路径 (默认: config.yaml)')
+_args, _ = _parser.parse_known_args()
+if _args.config is not None:
+    os.environ['YH_CONFIG_PATH'] = _args.config
+
 import random
 import numpy as np
 import torch
@@ -26,11 +40,20 @@ def split_ids(ids, train_r=TRAIN_RATIO, val_r=VAL_RATIO, seed=SEED):
 
 
 def main():
+    # 重新解析完整参数以支持 --help
+    parser = argparse.ArgumentParser(
+        description='敲击检测模型训练',
+        parents=[_parser],
+    )
+    parser.parse_args()
+
     random.seed(SEED)
     np.random.seed(SEED)
     torch.manual_seed(SEED)
 
     device = 'cuda' if torch.cuda.is_available() else 'cpu'
+    print(f'Config: {os.environ.get("YH_CONFIG_PATH", "config.yaml")}')
+    print(f'Device: {device}')
 
     all_ids = get_all_ids()
     train_ids, val_ids, test_ids = split_ids(all_ids)

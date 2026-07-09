@@ -9,12 +9,22 @@
   python tune.py                  # 默认 50 次试验
   python tune.py --trials 100     # 100 次试验
   python tune.py --quick          # 快速模式: 20 次试验, 30 epoch
+  python tune.py --config my.yaml # 使用自定义配置文件
 """
 import argparse
-import json
 import os
-import random
 import sys
+
+# 在导入其他模块之前解析 --config 参数
+_parser = argparse.ArgumentParser(add_help=False)
+_parser.add_argument('--config', type=str, default=None,
+                     help='指定 YAML 配置文件路径 (默认: config.yaml)')
+_args, _ = _parser.parse_known_args()
+if _args.config is not None:
+    os.environ['YH_CONFIG_PATH'] = _args.config
+
+import json
+import random
 import time
 from datetime import datetime
 from pathlib import Path
@@ -249,7 +259,10 @@ def train_and_eval(cfg, data_dir, device, quick=False):
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Hyperparameter search for knock detection model')
+    parser = argparse.ArgumentParser(
+        description='Hyperparameter search for knock detection model',
+        parents=[_parser],
+    )
     parser.add_argument('--trials', type=int, default=50,
                         help='Number of search trials (default: 50)')
     parser.add_argument('--quick', action='store_true',
@@ -262,6 +275,7 @@ def main():
         args.trials = min(args.trials, 20)
 
     device = 'cuda' if torch.cuda.is_available() else 'cpu'
+    print(f'Config: {os.environ.get("YH_CONFIG_PATH", "config.yaml")}')
     print(f'Device: {device}')
     print(f'Trials: {args.trials}')
     print(f'Quick mode: {args.quick}')

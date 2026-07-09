@@ -14,13 +14,23 @@
   python tune_arch.py                  # 默认 30 次结构搜索
   python tune_arch.py --trials 50      # 50 次
   python tune_arch.py --quick          # 快速模式: 15 次, 30 epoch
+  python tune_arch.py --config my.yaml # 使用自定义配置文件
 """
 import argparse
+import os
+import sys
+
+# 在导入其他模块之前解析 --config 参数
+_parser = argparse.ArgumentParser(add_help=False)
+_parser.add_argument('--config', type=str, default=None,
+                     help='指定 YAML 配置文件路径 (默认: config.yaml)')
+_args, _ = _parser.parse_known_args()
+if _args.config is not None:
+    os.environ['YH_CONFIG_PATH'] = _args.config
+
 import copy
 import json
-import os
 import random
-import sys
 import time
 from datetime import datetime
 from pathlib import Path
@@ -274,7 +284,10 @@ def format_layers(layers):
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Neural Architecture Search')
+    parser = argparse.ArgumentParser(
+        description='Neural Architecture Search',
+        parents=[_parser],
+    )
     parser.add_argument('--trials', type=int, default=30,
                         help='Number of architecture trials (default: 30)')
     parser.add_argument('--quick', action='store_true',
@@ -287,6 +300,7 @@ def main():
         args.trials = min(args.trials, 15)
 
     device = 'cuda' if torch.cuda.is_available() else 'cpu'
+    print(f'Config: {os.environ.get("YH_CONFIG_PATH", "config.yaml")}')
     print(f'Device: {device}')
     print(f'Architecture trials: {args.trials}')
 
