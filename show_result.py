@@ -102,83 +102,93 @@ def plot_single_file(fid, model, device, save_dir, g_means, g_stds):
     intervals = vote_results.get(fid, [])
 
     # ---- 绘图 ----
-    fig, axes = plt.subplots(4, 1, figsize=(16, 12), sharex=True,
-                             gridspec_kw={'height_ratios': [2, 2, 1.5, 1.5]})
+    # 3 行 × 2 列: 4 组输入特征 + 2 个预测面板
+    fig, axes = plt.subplots(3, 2, figsize=(20, 16),
+                             gridspec_kw={'height_ratios': [1.2, 1.2, 1]})
     x = np.arange(n_points)
-    colors_accel = ['#38bdf8', '#f472b6', '#34d399']
-
-    ax1 = axes[0]
-    accel_cols = [0, 1, 2]
+    colors_xyz = ['#38bdf8', '#f472b6', '#34d399']
     labels_axis = ['X', 'Y', 'Z']
-    for ci, (col, lbl, clr) in enumerate(zip(accel_cols, labels_axis, colors_accel)):
-        ax1.plot(x, values[:, col], color=clr, linewidth=0.8, alpha=0.9,
-                 label=f'{lbl}-accel')
-    for start, end, status in seg_labels:
-        if status == 1:
-            ax1.axvspan(start - 1, end - 1, alpha=0.12, color='#ef4444')
-    ax1.set_ylabel('Acceleration Amp (g)', fontsize=10)
-    ax1.legend(loc='upper right', fontsize=8, ncol=3)
-    ax1.set_title(f'File {fid} — Acceleration & Ground Truth Labels',
-                  fontsize=13, fontweight='bold')
-    ax1.grid(True, alpha=0.2)
-    ax1.set_xlim(0, n_points)
 
-    ax2 = axes[1]
-    vel_cols = [3, 4, 5]
-    for ci, (col, lbl, clr) in enumerate(zip(vel_cols, labels_axis, colors_accel)):
-        ax2.plot(x, values[:, col], color=clr, linewidth=0.8, alpha=0.9,
-                 label=f'{lbl}-vel')
-    for start, end, status in seg_labels:
-        if status == 1:
-            ax2.axvspan(start - 1, end - 1, alpha=0.12, color='#ef4444')
-    ax2.set_ylabel('Velocity Amp (mm/s)', fontsize=10)
-    ax2.legend(loc='upper right', fontsize=8, ncol=3)
-    ax2.grid(True, alpha=0.2)
-    ax2.set_xlim(0, n_points)
+    # 四组特征的定义: (列索引, 标题, y轴标签, 子图位置)
+    feature_panels = [
+        ([0, 1, 2],  'Acceleration Amplitude', 'Accel Amp (g)',        (0, 0)),
+        ([3, 4, 5],  'Velocity Amplitude',     'Vel Amp (mm/s)',       (0, 1)),
+        ([6, 8, 10], 'Pulse Coefficient',      'Pulse Coeff',          (1, 0)),
+        ([7, 9, 11], 'Velocity RMS',            'Vel RMS (mm/s)',       (1, 1)),
+    ]
 
-    ax3 = axes[2]
-    ax3.fill_between(x, 0, point_prob[:, 1], alpha=0.4, color='#fbbf24',
-                     label='P(knock=1)')
-    ax3.plot(x, point_prob[:, 1], color='#f59e0b', linewidth=1.0)
-    ax3.set_ylabel('Prob(knock)', fontsize=10)
-    ax3.set_ylim(-0.05, 1.05)
-    ax3.legend(loc='upper right', fontsize=8)
-    ax3.grid(True, alpha=0.2)
+    for cols, title, ylabel, (row, col) in feature_panels:
+        ax = axes[row, col]
+        for ci, (cidx, lbl, clr) in enumerate(zip(cols, labels_axis, colors_xyz)):
+            ax.plot(x, values[:, cidx], color=clr, linewidth=0.7, alpha=0.9,
+                    label=f'{lbl}')
+        # 标注敲击区域
+        for start, end, status in seg_labels:
+            if status == 1:
+                ax.axvspan(start - 1, end - 1, alpha=0.12, color='#ef4444')
+        ax.set_ylabel(ylabel, fontsize=10)
+        ax.legend(loc='upper right', fontsize=7, ncol=3)
+        ax.set_title(title, fontsize=11, fontweight='bold')
+        ax.grid(True, alpha=0.2)
+        ax.set_xlim(0, n_points)
+        ax.tick_params(labelsize=8)
+
+    # 共享 x 轴标签
+    for col in [0, 1]:
+        axes[2, col].set_xlabel('Time Step', fontsize=10)
+
+    # ---- 预测概率 + 错误 ----
+    ax_prob = axes[2, 0]
+    ax_prob.fill_between(x, 0, point_prob[:, 1], alpha=0.35, color='#fbbf24',
+                         label='P(knock=1)')
+    ax_prob.plot(x, point_prob[:, 1], color='#f59e0b', linewidth=0.8)
+    ax_prob.set_ylabel('Prob(knock)', fontsize=10)
+    ax_prob.set_ylim(-0.05, 1.05)
+    ax_prob.legend(loc='upper right', fontsize=7)
+    ax_prob.grid(True, alpha=0.2)
+    ax_prob.set_title('Prediction Probability', fontsize=11, fontweight='bold')
+    ax_prob.set_xlim(0, n_points)
+    ax_prob.tick_params(labelsize=8)
 
     errors = point_pred != point_labels
-    ax3_twin = ax3.twinx()
-    ax3_twin.fill_between(x, 0, errors.astype(float), alpha=0.25,
-                          color='#ef4444', label='Prediction error', step='mid')
-    ax3_twin.set_ylabel('Error', fontsize=10, color='#ef4444')
-    ax3_twin.set_ylim(0, 2)
-    ax3_twin.legend(loc='upper left', fontsize=8)
-    ax3_twin.tick_params(axis='y', labelcolor='#ef4444')
+    ax_err = ax_prob.twinx()
+    ax_err.fill_between(x, 0, errors.astype(float), alpha=0.2,
+                        color='#ef4444', label='Error', step='mid')
+    ax_err.set_ylabel('Error', fontsize=10, color='#ef4444')
+    ax_err.set_ylim(0, 2)
+    ax_err.legend(loc='upper left', fontsize=7)
+    ax_err.tick_params(axis='y', labelcolor='#ef4444', labelsize=8)
 
-    ax4 = axes[3]
-    ax4.fill_between(x, 0.2, 0.8, where=point_labels == 1, alpha=0.7,
-                     color='#22c55e', label='Ground Truth', step='mid')
-    ax4.fill_between(x, 1.2, 1.8, where=point_pred == 1, alpha=0.7,
-                     color='#38bdf8', label='Prediction', step='mid')
-    ax4.set_ylim(0, 2)
-    ax4.set_yticks([0.5, 1.5])
-    ax4.set_yticklabels(['GT', 'Pred'])
-    ax4.set_xlabel('Time Step', fontsize=11)
-    ax4.legend(loc='upper right', fontsize=8)
-    ax4.grid(True, alpha=0.2, axis='x')
-    ax4.set_xlim(0, n_points)
+    # ---- 预测 vs 真值 ----
+    ax_gt = axes[2, 1]
+    ax_gt.fill_between(x, 0.2, 0.8, where=point_labels == 1, alpha=0.7,
+                       color='#22c55e', label='Ground Truth', step='mid')
+    ax_gt.fill_between(x, 1.2, 1.8, where=point_pred == 1, alpha=0.7,
+                       color='#38bdf8', label='Prediction', step='mid')
+    ax_gt.set_ylim(0, 2)
+    ax_gt.set_yticks([0.5, 1.5])
+    ax_gt.set_yticklabels(['GT', 'Pred'])
+    ax_gt.legend(loc='upper right', fontsize=7)
+    ax_gt.grid(True, alpha=0.2, axis='x')
+    ax_gt.set_title('Prediction vs Ground Truth', fontsize=11, fontweight='bold')
+    ax_gt.set_xlim(0, n_points)
+    ax_gt.tick_params(labelsize=8)
+
+    # 文件标题
+    fig.suptitle(f'File {fid}', fontsize=15, fontweight='bold', y=0.99)
 
     correct_votes = sum(1 for _, _, gt, voted in intervals if gt == voted)
     total_votes = len(intervals)
     point_acc = (point_pred == point_labels).mean()
 
-    fig.text(0.02, 0.01,
+    fig.text(0.01, 0.005,
              f'Point Accuracy: {point_acc:.2%}  |  '
              f'Interval Vote: {correct_votes}/{total_votes} '
              f'({correct_votes / total_votes:.1%})'
              if total_votes > 0 else '',
              fontsize=10, color='#64748b', family='monospace')
 
-    plt.tight_layout(rect=[0, 0.03, 1, 1])
+    plt.tight_layout(rect=[0, 0.02, 1, 0.97])
     save_path = save_dir / f'{fid}_result.png'
     fig.savefig(save_path, dpi=120, bbox_inches='tight', facecolor='white')
     plt.close(fig)
