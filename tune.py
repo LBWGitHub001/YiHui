@@ -211,7 +211,8 @@ def train_and_eval(cfg, data_dir, device, quick=False):
     all_preds = []
     with torch.no_grad():
         for fid in val_ids:
-            ds = KnockDataset(data_dir, [fid], window_size, stride)
+            ds = KnockDataset(data_dir, [fid], window_size, stride,
+                              full_coverage=False)
             loader = DataLoader(ds, batch_size=batch_size, shuffle=False,
                                 num_workers=0)
             for x, _ in loader:

@@ -91,7 +91,8 @@ def plot_single_file(fid, model, device, save_dir, g_means, g_stds):
         point_labels[start - 1:end] = int(status)
 
     ds = KnockDataset(DATA_DIR, [fid], WINDOW_SIZE, STRIDE,
-                      global_means=g_means, global_stds=g_stds)
+                      global_means=g_means, global_stds=g_stds,
+                      full_coverage=False)
     loader = DataLoader(ds, batch_size=1, shuffle=False, num_workers=0)
 
     all_probs = []
