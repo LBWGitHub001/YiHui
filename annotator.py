@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
     QGroupBox, QLineEdit, QSplitter, QStyleFactory, QFrame,
     QSizePolicy, QComboBox, QTableWidget, QTableWidgetItem,
     QHeaderView, QAbstractItemView, QMessageBox, QButtonGroup, QRadioButton,
-    QDialog, QDialogButtonBox,
+    QDialog, QDialogButtonBox, QScrollBar,
 )
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QFont, QColor, QKeyEvent, QAction
@@ -446,6 +446,12 @@ class Annotator(QMainWindow):
         chart_layout.addWidget(self.toolbar)
         chart_layout.addWidget(self.canvas, 1)
 
+        self.h_scrollbar = QScrollBar(Qt.Horizontal)
+        self.h_scrollbar.setFixedHeight(12)
+        self.h_scrollbar.valueChanged.connect(self._on_scrollbar_changed)
+        self.h_scrollbar.setStyleSheet("QScrollBar:horizontal{background:#000;border:none} QScrollBar::handle:horizontal{background:#3a3a3a;border-radius:3px;min-width:30px} QScrollBar::handle:horizontal:hover{background:#555} QScrollBar::add-line:horizontal,QScrollBar::sub-line:horizontal{width:0}")
+        chart_layout.addWidget(self.h_scrollbar)
+
         splitter.addWidget(chart_container)
 
         right = self._build_label_panel()
@@ -457,6 +463,7 @@ class Annotator(QMainWindow):
         self.canvas.mpl_connect('button_press_event', self._on_canvas_press)
         self.canvas.mpl_connect('motion_notify_event', self._on_canvas_motion)
         self.canvas.mpl_connect('button_release_event', self._on_canvas_release)
+        self.canvas.mpl_connect('scroll_event', self._on_scroll)
 
     def _status_color(self, status):
         return STATUS_CONFIG.get(status, STATUS_CONFIG[1])
@@ -576,7 +583,7 @@ class Annotator(QMainWindow):
         self.legend_scroll.setWidget(self.legend_widget)
         layout.addWidget(self.legend_scroll)
 
-        shortcut_label = QLabel("快捷键: 0=正常 1=敲击 2=异常振动 拖拽=标记 Ctrl+S=保存 Del=删除 Esc=取消")
+        shortcut_label = QLabel("快捷键: 0/1/2=模式 拖拽=标记 Ctrl+滚轮=缩放 底部横条=平移\nCtrl+S=保存 Del=删除 Esc=取消标记")
         shortcut_label.setStyleSheet("color:#444444;font-size:10px;padding:4px")
         shortcut_label.setWordWrap(True)
         layout.addWidget(shortcut_label)
@@ -798,6 +805,7 @@ class Annotator(QMainWindow):
         self._draw_label_spans(ax)
 
         self.figure.tight_layout(pad=1.5)
+        self._update_scrollbar()
         self.canvas.draw_idle()
 
     def _draw_label_spans(self, ax):
@@ -936,6 +944,71 @@ class Annotator(QMainWindow):
         self._add_label_interval(start, end, self.label_status)
         self._update_plot()
 
+    def _on_scroll(self, event):
+        if event.xdata is None or event.inaxes is None:
+            return
+        gui_ev = getattr(event, 'guiEvent', None)
+        if gui_ev is None:
+            return
+        modifiers = gui_ev.modifiers()
+        if not (modifiers & Qt.ControlModifier):
+            return
+
+        ax = event.inaxes
+        mx = event.xdata
+        xmin, xmax = ax.get_xlim()
+        n_rows = len(self.dataframe)
+
+        factor = 0.75 if event.button == 'up' else 1.333
+        new_range = (xmax - xmin) * factor
+        if new_range < 5:
+            new_range = 5
+        if new_range > n_rows:
+            new_range = n_rows
+
+        left_ratio = (mx - xmin) / max(xmax - xmin, 1)
+        new_xmin = mx - left_ratio * new_range
+        new_xmax = new_xmin + new_range
+
+        if new_xmin < 1:
+            new_xmin = 1
+            new_xmax = new_xmin + new_range
+        if new_xmax > n_rows:
+            new_xmax = n_rows
+            new_xmin = new_xmax - new_range
+
+        ax.set_xlim(new_xmin, new_xmax)
+        self._update_scrollbar()
+        self.canvas.draw_idle()
+
+    def _on_scrollbar_changed(self, val):
+        ax = self.figure.axes[0] if self.figure.axes else None
+        if ax is None:
+            return
+        xmin, xmax = ax.get_xlim()
+        view_width = xmax - xmin
+        new_xmin = val
+        new_xmax = min(new_xmin + view_width, len(self.dataframe))
+        ax.set_xlim(new_xmin, new_xmax)
+        self.canvas.draw_idle()
+
+    def _update_scrollbar(self):
+        ax = self.figure.axes[0] if self.figure.axes else None
+        if ax is None or self.dataframe is None:
+            return
+        n_rows = len(self.dataframe)
+        xmin, xmax = ax.get_xlim()
+        view_width = xmax - xmin
+        max_val = max(1, n_rows - view_width + 1)
+
+        self.h_scrollbar.blockSignals(True)
+        self.h_scrollbar.setRange(1, max(2, int(max_val)))
+        self.h_scrollbar.setValue(max(1, int(xmin)))
+        self.h_scrollbar.setPageStep(max(1, int(view_width)))
+        self.h_scrollbar.setSingleStep(max(1, int(view_width * 0.1)))
+        self.h_scrollbar.setVisible(view_width < n_rows)
+        self.h_scrollbar.blockSignals(False)
+
     def _add_label_interval(self, start, end, status):
         self.labels.append((start, end, status))
         self.selected_label_idx = len(self.labels) - 1
@@ -1030,9 +1103,9 @@ class Annotator(QMainWindow):
     def _show_help(self):
         help_text = (
             "快捷键:\n"
-            "  0        - 切换正常模式 (状态=0)\n"
-            "  1        - 切换敲击模式 (状态=1)\n"
-            "  2        - 切换异常振动模式 (状态=2)\n"
+            "  0/1/2    - 切换标注模式 (正常/敲击/异常振动)\n"
+            "  Ctrl+滚轮 - 以鼠标位置为中心缩放横轴\n"
+            "  底部横条  - 横向平移视图\n"
             "  Ctrl+S   - 保存标签到文件\n"
             "  Ctrl+L   - 选择显示列\n"
             "  Ctrl+O   - 打开数据目录\n"
