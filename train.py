@@ -23,7 +23,8 @@ from config import (DATA_DIR, DATA_SUBDIR, WINDOW_SIZE, STRIDE,
                     SEED, TRAIN_RATIO, VAL_RATIO,
                     EARLY_STOP_PATIENCE, SCHEDULER_FACTOR, SCHEDULER_PATIENCE,
                     NUM_WORKERS, MODEL_PATH,
-                    BRANCH_HIDDEN, MERGE_HIDDEN, DROPOUT)
+                    BRANCH_HIDDEN, MERGE_HIDDEN, DROPOUT,
+                    BACKBONE, RNN_TYPE, RNN_HIDDEN, RNN_LAYERS, RNN_BIDIRECTIONAL)
 from model import MultiBranchMLP, multi_task_loss
 from dataset import KnockDataset, interval_vote, compute_global_stats, get_all_ids
 from loss import ce_loss
@@ -84,7 +85,12 @@ def main():
     model = MultiBranchMLP(window_size=WINDOW_SIZE,
                            branch_hidden=BRANCH_HIDDEN,
                            merge_hidden=MERGE_HIDDEN,
-                           dropout=DROPOUT).to(device)
+                           dropout=DROPOUT,
+                           backbone=BACKBONE,
+                           rnn_type=RNN_TYPE,
+                           rnn_hidden=RNN_HIDDEN,
+                           rnn_layers=RNN_LAYERS,
+                           rnn_bidirectional=RNN_BIDIRECTIONAL).to(device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=LEARNING_RATE,
                                   weight_decay=WEIGHT_DECAY)
     scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(

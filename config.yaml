@@ -13,6 +13,7 @@ window:
   size: 32
   stride: 1
 model:
+  backbone: rnn
   branch_hidden:
   - 64
   - 48
@@ -21,6 +22,10 @@ model:
   - 64
   dropout: 0.13392644288929365
   num_classes: 3
+  rnn_type: gru
+  rnn_hidden: 128
+  rnn_layers: 2
+  rnn_bidirectional: true
 training:
   seed: 42
   train_ratio: 0.7

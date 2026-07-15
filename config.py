@@ -53,6 +53,11 @@ DROPOUT = float(_m['dropout'])
 NUM_CLASSES = int(_m['num_classes'])
 ACTIVATION = str(_m.get('activation', 'relu'))
 NORMALIZATION = str(_m.get('normalization', 'batch'))
+BACKBONE = str(_m.get('backbone', 'rnn'))
+RNN_TYPE = str(_m.get('rnn_type', 'gru'))
+RNN_HIDDEN = int(_m.get('rnn_hidden', 128))
+RNN_LAYERS = int(_m.get('rnn_layers', 2))
+RNN_BIDIRECTIONAL = bool(_m.get('rnn_bidirectional', True))
 
 # ============================================================
 # 训练参数
