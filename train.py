@@ -253,7 +253,8 @@ def main():
     all_preds = []
     with torch.no_grad():
         for fid in test_ids:
-            ds = KnockDataset(DATA_DIR, [fid], WINDOW_SIZE, STRIDE)
+            ds = KnockDataset(DATA_DIR, [fid], WINDOW_SIZE, STRIDE,
+                              full_coverage=False)
             loader = DataLoader(ds, batch_size=1, shuffle=False, num_workers=0)
             h = None
             for x, _ in loader:

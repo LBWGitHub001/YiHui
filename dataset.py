@@ -63,7 +63,8 @@ def get_all_ids(data_dir=DATA_DIR):
 
 class KnockDataset(Dataset):
     def __init__(self, data_dir=DATA_DIR, file_ids=None, window_size=WINDOW_SIZE,
-                 stride=STRIDE, global_means=None, global_stds=None):
+                 stride=STRIDE, global_means=None, global_stds=None,
+                 full_coverage=True):
         self.samples = []
         self.labels = []
 
@@ -98,11 +99,19 @@ class KnockDataset(Dataset):
                 e = min(end, n)
                 point_labels[s:e] = int(status)
 
-            for i in range(0, n - window_size + 1, stride):
-                window = values[i:i + window_size]
-                label_seg = point_labels[i:i + window_size]
-                self.samples.append(window.flatten().astype(np.float32))
-                self.labels.append(label_seg)
+            if full_coverage:
+                for offset in range(stride):
+                    for i in range(offset, n - window_size + 1, stride):
+                        window = values[i:i + window_size]
+                        label_seg = point_labels[i:i + window_size]
+                        self.samples.append(window.flatten().astype(np.float32))
+                        self.labels.append(label_seg)
+            else:
+                for i in range(0, n - window_size + 1, stride):
+                    window = values[i:i + window_size]
+                    label_seg = point_labels[i:i + window_size]
+                    self.samples.append(window.flatten().astype(np.float32))
+                    self.labels.append(label_seg)
 
         self.samples = np.array(self.samples, dtype=np.float32)
         self.labels = np.array(self.labels, dtype=np.int64)
