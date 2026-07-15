@@ -34,10 +34,10 @@ def read_csv_fixed(filepath, **kwargs):
     return pd.read_csv(io.StringIO(header + "\n" + "\n".join(data_lines)), **kwargs)
 
 
-def compute_column_stats(file_id):
+def compute_column_stats(file_id, raw_dir, label_dir):
     """Compute per-column statistics for a given file ID."""
-    fn = RAW_DIR / f"{file_id}.csv"
-    label_fn = LABEL_DIR / f"{file_id}_clean.txt"
+    fn = raw_dir / f"{file_id}.csv"
+    label_fn = label_dir / f"{file_id}_clean.txt"
 
     df = read_csv_fixed(fn)
     labels = pd.read_csv(label_fn)
@@ -100,12 +100,14 @@ class LoadStatsWorker(QThread):
     finished = Signal(list)
     progress = Signal(int)
 
-    def __init__(self, file_id):
+    def __init__(self, file_id, raw_dir, label_dir):
         super().__init__()
         self.file_id = file_id
+        self.raw_dir = raw_dir
+        self.label_dir = label_dir
 
     def run(self):
-        stats = compute_column_stats(self.file_id)
+        stats = compute_column_stats(self.file_id, self.raw_dir, self.label_dir)
         self.finished.emit(stats)
 
 
@@ -115,6 +117,8 @@ class FeatureSelector(QMainWindow):
         self.setWindowTitle("数据特征筛选工具")
         self.resize(1400, 850)
 
+        self.raw_dir = RAW_DIR
+        self.label_dir = LABEL_DIR
         self.current_file_id = "1"
         self.column_stats = []
         self.checkboxes = {}  # col_name -> QCheckBox
@@ -138,6 +142,20 @@ class FeatureSelector(QMainWindow):
         # === LEFT: file list ===
         left = QVBoxLayout()
         left.setSpacing(6)
+
+        # input path
+        left.addWidget(QLabel("输入目录"))
+        in_row = QHBoxLayout()
+        self.in_path = QLineEdit(str(RAW_DIR))
+        self.in_path.setStyleSheet("background:#0f172a;border:1px solid #334155;padding:4px 8px;border-radius:4px;color:#e2e8f0")
+        in_row.addWidget(self.in_path)
+        btn_browse_in = QPushButton("...")
+        btn_browse_in.setMaximumWidth(36)
+        btn_browse_in.clicked.connect(self._browse_input)
+        btn_browse_in.setStyleSheet("background:#334155;border:1px solid #475569;color:#e2e8f0;border-radius:4px;padding:4px 8px")
+        in_row.addWidget(btn_browse_in)
+        left.addLayout(in_row)
+
         lbl = QLabel("数据文件")
         lbl.setStyleSheet("font-weight:bold;font-size:13px;color:#38bdf8")
         left.addWidget(lbl)
@@ -262,7 +280,7 @@ class FeatureSelector(QMainWindow):
 
     def _load_files(self):
         raw_files = sorted(
-            [f.name for f in RAW_DIR.glob("*.csv") if not f.name.endswith("_clean.csv")],
+            [f.name for f in self.raw_dir.glob("*.csv") if not f.name.endswith("_clean.csv")],
             key=lambda x: int(re.search(r"(\d+)", x).group(1))
         )
         root = QTreeWidgetItem(self.file_list, ["原始数据 .csv"])
@@ -287,7 +305,7 @@ class FeatureSelector(QMainWindow):
         self.progress.setRange(0, 0)
         self.btn_save.setEnabled(False)
 
-        self.worker = LoadStatsWorker(fid)
+        self.worker = LoadStatsWorker(fid, self.raw_dir, self.label_dir)
         self.worker.finished.connect(self._on_stats_loaded)
         self.worker.start()
 
@@ -395,7 +413,7 @@ class FeatureSelector(QMainWindow):
 
     def _load_preview_data(self):
         try:
-            fn = RAW_DIR / f"{self.current_file_id}.csv"
+            fn = self.raw_dir / f"{self.current_file_id}.csv"
             self.dataframe = read_csv_fixed(fn)
             self._update_preview()
         except Exception as e:
@@ -496,6 +514,14 @@ class FeatureSelector(QMainWindow):
 
         self._update_selected_count()
 
+    def _browse_input(self):
+        d = QFileDialog.getExistingDirectory(self, "选择输入目录", str(self.raw_dir))
+        if d:
+            self.raw_dir = Path(d)
+            self.in_path.setText(str(self.raw_dir))
+            self.file_list.clear()
+            self._load_files()
+
     def _browse_output(self):
         d = QFileDialog.getExistingDirectory(self, "选择输出目录", str(OUTPUT_DIR))
         if d:
@@ -542,14 +568,19 @@ class FeatureSelector(QMainWindow):
             self._batch_export(selected, out_dir)
 
     def _batch_export(self, selected, out_dir):
+        all_files = sorted(
+            [f.name for f in self.raw_dir.glob("*.csv") if not f.name.endswith("_clean.csv")],
+            key=lambda x: int(re.search(r"(\d+)", x).group(1))
+        )
+        total = len(all_files)
         self.progress.setVisible(True)
-        self.progress.setRange(0, 30)
+        self.progress.setRange(0, total)
         self.btn_save.setEnabled(False)
         include_index = self.index_checkbox and self.index_checkbox.isChecked()
 
-        for i in range(1, 31):
-            fid = str(i)
-            fn = RAW_DIR / f"{fid}.csv"
+        for i, fname in enumerate(all_files, 1):
+            fid = fname.replace('.csv', '')
+            fn = self.raw_dir / fname
             if not fn.exists():
                 continue
             try:
@@ -574,7 +605,7 @@ class FeatureSelector(QMainWindow):
         self.progress.setVisible(False)
         self.btn_save.setEnabled(True)
         QMessageBox.information(self, "批量导出完成",
-            f"30 个文件已导出到 {out_dir}/  (每文件保留 {len(selected)} 列)")
+            f"{total} 个文件已导出到 {out_dir}/  (每文件保留 {len(selected)} 列)")
 
 
 def main():
