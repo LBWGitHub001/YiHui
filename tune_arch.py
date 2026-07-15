@@ -215,7 +215,7 @@ def train_and_eval_arch(cfg, arch_info, data_dir, device, quick=False):
         with torch.no_grad():
             for x, y in val_loader:
                 x, y = x.to(device), y.to(device)
-                val_loss += ce_loss(model(x), y).item()
+                val_loss += ce_loss(model.forward_logits(x), y).item()
         val_loss /= len(val_loader)
         scheduler.step(val_loss)
 
@@ -243,7 +243,7 @@ def train_and_eval_arch(cfg, arch_info, data_dir, device, quick=False):
                                 num_workers=0)
             for x, _ in loader:
                 x = x.to(device)
-                all_preds.append(model(x).cpu())
+                all_preds.append(model.forward_logits(x).cpu())
 
     all_preds = torch.cat(all_preds, dim=0)
 

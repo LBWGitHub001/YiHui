@@ -75,10 +75,10 @@ def plot_single_file(fid, model, device, save_dir, g_means, g_stds):
     with torch.no_grad():
         for x, _ in loader:
             x = x.to(device)
-            pred = model(x)
-            all_logits_list.append(pred.cpu().numpy())
-            probs = torch.softmax(pred, dim=-1)
-            all_probs.append(probs.cpu().numpy())
+            prob = model(x)
+            all_probs.append(prob.cpu().numpy())
+            logits = model.forward_logits(x)
+            all_logits_list.append(logits.cpu().numpy())
 
     all_probs = np.concatenate(all_probs, axis=0)
     all_logits_raw = np.concatenate(all_logits_list, axis=0)

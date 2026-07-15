@@ -159,13 +159,14 @@ class MultiBranchMLP(nn.Module):
 
     def forward(self, x):
         logits_1, logits_2 = self.forward_heads(x)
-        return self._merge(logits_1, logits_2)
+        prob_knock = F.softmax(logits_1, dim=-1)[..., 1:2]
+        prob_vibration = F.softmax(logits_2, dim=-1)[..., 1:2]
+        prob_normal = (1.0 - prob_knock - prob_vibration).clamp(min=1e-8)
+        probs = torch.cat([prob_normal, prob_knock, prob_vibration], dim=-1)
+        return probs / probs.sum(dim=-1, keepdims=True)
 
-    def _merge(self, logits_1, logits_2):
-        logit_0 = torch.zeros_like(logits_1[..., :1])
-        logit_1 = logits_1[..., 1:2] - logits_1[..., 0:1]
-        logit_2 = logits_2[..., 1:2] - logits_2[..., 0:1]
-        return torch.cat([logit_0, logit_1, logit_2], dim=-1)
+    def forward_logits(self, x):
+        return torch.log(self.forward(x))
 
 
 def multi_task_loss(logits_1, logits_2, targets):

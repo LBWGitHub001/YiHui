@@ -115,7 +115,7 @@ def main():
         with torch.no_grad():
             for x, y in val_loader:
                 x, y = x.to(device), y.to(device)
-                pred = model(x)
+                pred = model.forward_logits(x)
                 loss = ce_loss(pred, y)
                 val_loss += loss.item()
                 pred_cls = pred.argmax(dim=-1)
@@ -160,7 +160,7 @@ def main():
     with torch.no_grad():
         for x, y in test_loader:
             x, y = x.to(device), y.to(device)
-            pred = model(x)
+            pred = model.forward_logits(x)
             test_loss += ce_loss(pred, y).item()
             pred_cls = pred.argmax(dim=-1)
             test_correct += (pred_cls == y).sum().item()
@@ -180,7 +180,7 @@ def main():
                                 num_workers=NUM_WORKERS)
             for x, _ in loader:
                 x = x.to(device)
-                pred = model(x)
+                pred = model.forward_logits(x)
                 all_preds.append(pred.cpu())
 
     all_preds = torch.cat(all_preds, dim=0)
