@@ -7,3 +7,4 @@ results/
 tune_results/
 arch_results/
 *.png
+annotator_config.json

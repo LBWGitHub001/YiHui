@@ -3,6 +3,7 @@
 
 import sys
 import io
+import json
 import re
 from pathlib import Path
 
@@ -28,6 +29,7 @@ import matplotlib.font_manager as fm
 import matplotlib as mpl
 
 BASE_DIR = Path(__file__).parent
+ANNOTATOR_CONFIG = BASE_DIR / "annotator_config.json"
 
 _CJK_FONTS = [f for f in fm.findSystemFonts()
               if any(k in f.lower() for k in ['noto sans cjk', 'wenquanyi', 'wqy',
@@ -49,6 +51,13 @@ elif any(f.name in ['SimHei', 'WenQuanYi Micro Hei', 'Noto Sans CJK SC']
         except Exception:
             continue
 mpl.rcParams['axes.unicode_minus'] = False
+
+
+STATUS_CONFIG = {
+    0: {'color': '#22c55e', 'marker': '○', 'label': '正常'},
+    1: {'color': '#ef4444', 'marker': '△', 'label': '敲击'},
+    2: {'color': '#f59e0b', 'marker': '◇', 'label': '异常振动'},
+}
 
 
 def read_csv_fixed(filepath, **kwargs):
@@ -248,7 +257,6 @@ class ColumnSelectDialog(QDialog):
         btn_none = QPushButton("取消全选")
         btn_none.clicked.connect(lambda: self._toggle_all(False))
         btn_default = QPushButton("默认 (加速度幅值 X/Y/Z)")
-
         btn_default.clicked.connect(self._select_defaults)
         top_btn_row.addWidget(btn_all)
         top_btn_row.addWidget(btn_none)
@@ -287,16 +295,45 @@ class Annotator(QMainWindow):
         self.selected_columns = set()
 
         self.labels = []
-        self.label_status = 1
+        self.label_status = -1
         self.drag_start = None
         self.drag_end = None
         self.marking = False
         self.selected_label_idx = -1
         self.label_spans = []
 
+        self._load_config()
         self._setup_ui()
         self._apply_theme()
         self._refresh_file_combo()
+        self._update_dir_displays()
+
+    def _load_config(self):
+        try:
+            with open(ANNOTATOR_CONFIG, 'r', encoding='utf-8') as f:
+                cfg = json.load(f)
+            if 'data_dir' in cfg and Path(cfg['data_dir']).exists():
+                self.data_dir = Path(cfg['data_dir'])
+            if 'label_dir' in cfg and Path(cfg['label_dir']).exists():
+                self.label_dir = Path(cfg['label_dir'])
+        except (FileNotFoundError, json.JSONDecodeError, KeyError):
+            pass
+
+    def _save_config(self):
+        cfg = {
+            'data_dir': str(self.data_dir),
+            'label_dir': str(self.label_dir),
+        }
+        with open(ANNOTATOR_CONFIG, 'w', encoding='utf-8') as f:
+            json.dump(cfg, f, indent=2, ensure_ascii=False)
+
+    def closeEvent(self, event):
+        self._save_config()
+        super().closeEvent(event)
+
+    def _update_dir_displays(self):
+        self.dir_edit.setText(str(self.data_dir))
+        self.label_dir_edit.setText(str(self.label_dir))
 
     def _setup_menubar(self):
         menubar = self.menuBar()
@@ -421,6 +458,12 @@ class Annotator(QMainWindow):
         self.canvas.mpl_connect('motion_notify_event', self._on_canvas_motion)
         self.canvas.mpl_connect('button_release_event', self._on_canvas_release)
 
+    def _status_color(self, status):
+        return STATUS_CONFIG.get(status, STATUS_CONFIG[1])
+
+    def _status_text(self, status):
+        return STATUS_CONFIG.get(status, STATUS_CONFIG[1])['label']
+
     def _build_label_panel(self):
         right = QWidget()
         right.setFixedWidth(320)
@@ -444,27 +487,25 @@ class Annotator(QMainWindow):
         dir_row.addWidget(btn_label_dir)
         layout.addLayout(dir_row)
 
-        mode_label = QLabel("标注模式 (拖拽图表标记区间)")
+        mode_label = QLabel("标注模式 (先选择状态再拖拽图表标记区间)")
         mode_label.setStyleSheet("color:#555555;font-size:11px;font-weight:bold;padding:4px 2px 0")
         layout.addWidget(mode_label)
 
         mode_row = QHBoxLayout()
         self.mode_group = QButtonGroup(self)
+        self.mode_radios = {}
 
-        self.radio_anomaly = QRadioButton("异常 (1)")
-        self.radio_anomaly.setChecked(True)
-        self.mode_group.addButton(self.radio_anomaly, 1)
-
-        self.radio_normal = QRadioButton("正常 (0)")
-        self.mode_group.addButton(self.radio_normal, 0)
+        for status_id in [0, 1, 2]:
+            cfg = STATUS_CONFIG[status_id]
+            rb = QRadioButton(f"{cfg['label']} ({status_id})")
+            self.mode_group.addButton(rb, status_id)
+            self.mode_radios[status_id] = rb
+            mode_row.addWidget(rb)
 
         self.mode_group.idClicked.connect(self._set_label_mode)
-        mode_row.addWidget(self.radio_anomaly)
-        mode_row.addWidget(self.radio_normal)
-        mode_row.addStretch()
         layout.addLayout(mode_row)
 
-        self.mark_info = QLabel("就绪 — 按住鼠标左键在图表上拖拽标记区间")
+        self.mark_info = QLabel("就绪 — 请先选择标注模式，再按住鼠标左键在图表上拖拽标记区间")
         self.mark_info.setStyleSheet("color:#38bdf8;font-size:11px;padding:2px 4px;background:#0d0d0d;border-radius:4px")
         layout.addWidget(self.mark_info)
 
@@ -484,7 +525,7 @@ class Annotator(QMainWindow):
         self.label_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.Fixed)
         self.label_table.horizontalHeader().setSectionResizeMode(4, QHeaderView.Fixed)
         self.label_table.setColumnWidth(0, 30)
-        self.label_table.setColumnWidth(3, 50)
+        self.label_table.setColumnWidth(3, 60)
         self.label_table.setColumnWidth(4, 50)
         self.label_table.itemSelectionChanged.connect(self._on_label_selection_changed)
         self.label_table.cellDoubleClicked.connect(self._on_label_double_clicked)
@@ -535,7 +576,7 @@ class Annotator(QMainWindow):
         self.legend_scroll.setWidget(self.legend_widget)
         layout.addWidget(self.legend_scroll)
 
-        shortcut_label = QLabel("快捷键: 0/1=模式 拖拽=标记 Ctrl+S=保存 Del=删除 Esc=取消")
+        shortcut_label = QLabel("快捷键: 0=正常 1=敲击 2=异常振动 拖拽=标记 Ctrl+S=保存 Del=删除 Esc=取消")
         shortcut_label.setStyleSheet("color:#444444;font-size:10px;padding:4px")
         shortcut_label.setWordWrap(True)
         layout.addWidget(shortcut_label)
@@ -550,6 +591,7 @@ class Annotator(QMainWindow):
         if d:
             self.data_dir = Path(d)
             self.dir_edit.setText(str(self.data_dir))
+            self._save_config()
             self._refresh_file_combo()
 
     def _browse_label_dir(self):
@@ -557,6 +599,7 @@ class Annotator(QMainWindow):
         if d:
             self.label_dir = Path(d)
             self.label_dir_edit.setText(str(self.label_dir))
+            self._save_config()
 
     def _refresh_file_combo(self):
         self.file_combo.blockSignals(True)
@@ -671,17 +714,24 @@ class Annotator(QMainWindow):
                         status_counts = {}
                         for _, _, s in self.labels:
                             status_counts[s] = status_counts.get(s, 0) + 1
+                        status_desc = " ".join(
+                            f"{self._status_text(s)}={c}" for s, c in sorted(status_counts.items())
+                        )
                         self.mark_info.setText(
-                            f"已加载 {len(self.labels)} 个区间 "
-                            + " ".join(f"状态{s}={c}" for s, c in sorted(status_counts.items()))
-                            + f"  ({lp.name})"
+                            f"已加载 {len(self.labels)} 个区间 {status_desc} ({lp.name})"
+                        )
+                        self.mark_info.setStyleSheet(
+                            "color:#38bdf8;font-size:11px;padding:2px 4px;background:#0d0d0d;border-radius:4px"
                         )
                 except Exception:
                     pass
                 break
 
         if not self.labels:
-            self.mark_info.setText("就绪 — 按住鼠标左键在图表上拖拽标记区间")
+            self.mark_info.setText("就绪 — 请先选择标注模式，再按住鼠标左键在图表上拖拽标记区间")
+            self.mark_info.setStyleSheet(
+                "color:#38bdf8;font-size:11px;padding:2px 4px;background:#0d0d0d;border-radius:4px"
+            )
 
     def _save_labels(self):
         if self.dataframe is None:
@@ -752,7 +802,9 @@ class Annotator(QMainWindow):
         self.label_spans.clear()
 
         for i, (start, end, status) in enumerate(self.labels):
-            fg_color = '#ef4444' if status == 1 else '#22c55e'
+            cfg = self._status_color(status)
+            fg_color = cfg['color']
+            marker = cfg['marker']
             alpha = 0.25 if i != self.selected_label_idx else 0.55
             ec = fg_color if i == self.selected_label_idx else 'none'
             lw = 1.5 if i == self.selected_label_idx else 0
@@ -762,8 +814,7 @@ class Annotator(QMainWindow):
 
             mid = (start + end) / 2
             _, y_max = ax.get_ylim()
-            label_text = "△" if status == 1 else "○"
-            txt = ax.text(mid, y_max * 0.95, label_text,
+            txt = ax.text(mid, y_max * 0.95, marker,
                           ha='center', va='top', fontsize=14,
                           color=fg_color, alpha=0.8,
                           fontweight='bold' if i == self.selected_label_idx else 'normal')
@@ -773,7 +824,8 @@ class Annotator(QMainWindow):
             cur = self.drag_end if self.drag_end is not None else self.drag_start + 0.5
             x0 = min(self.drag_start, cur)
             x1 = max(self.drag_start, cur)
-            fg_color = '#ef4444' if self.label_status == 1 else '#22c55e'
+            cfg = self._status_color(self.label_status)
+            fg_color = cfg['color']
             span = ax.axvspan(x0, x1, alpha=0.35, facecolor=fg_color,
                                edgecolor=fg_color, linewidth=1, linestyle='--')
             self.label_spans.append(span)
@@ -793,10 +845,11 @@ class Annotator(QMainWindow):
 
     def _set_label_mode(self, mode_id):
         self.label_status = mode_id
-        status_text = "异常 (1)" if mode_id == 1 else "正常 (0)"
-        color = "#ef4444" if mode_id == 1 else "#4ade80"
-        self.mark_info.setText(f"模式: {status_text} — 按住鼠标左键在图表上拖拽标记区间")
-        self.mark_info.setStyleSheet(f"color:{color};font-size:11px;padding:2px 4px;background:#0d0d0d;border-radius:4px")
+        cfg = self._status_color(mode_id)
+        self.mark_info.setText(f"模式: {cfg['label']} ({mode_id}) — 按住鼠标左键在图表上拖拽标记区间")
+        self.mark_info.setStyleSheet(
+            f"color:{cfg['color']};font-size:11px;padding:2px 4px;background:#0d0d0d;border-radius:4px"
+        )
 
     def _on_canvas_press(self, event):
         if self.dataframe is None:
@@ -806,6 +859,10 @@ class Annotator(QMainWindow):
         if event.button != 1:
             return
         if self.toolbar.mode != '':
+            return
+        if self.label_status < 0:
+            self.mark_info.setText("请先在右侧选择标注模式 (0=正常 1=敲击 2=异常振动)")
+            self.mark_info.setStyleSheet("color:#fbbf24;font-size:11px;padding:2px 4px;background:#0d0d0d;border-radius:4px")
             return
 
         xdata = event.xdata
@@ -876,9 +933,9 @@ class Annotator(QMainWindow):
         self.labels.append((start, end, status))
         self.selected_label_idx = len(self.labels) - 1
         self._update_label_table()
-        status_text = "异常" if status == 1 else "正常"
-        self.mark_info.setText(f"已添加: [{start}, {end}] {status_text} ({end - start + 1} 行)")
-        self.mark_info.setStyleSheet("color:#4ade80;font-size:11px;padding:2px 4px;background:#0d0d0d;border-radius:4px")
+        cfg = self._status_color(status)
+        self.mark_info.setText(f"已添加: [{start}, {end}] {cfg['label']} ({end - start + 1} 行)")
+        self.mark_info.setStyleSheet(f"color:{cfg['color']};font-size:11px;padding:2px 4px;background:#0d0d0d;border-radius:4px")
 
     def _update_label_table(self):
         self.label_table.setRowCount(0)
@@ -895,9 +952,9 @@ class Annotator(QMainWindow):
             end_item = QTableWidgetItem(str(end))
             self.label_table.setItem(i, 2, end_item)
 
-            status_text = "异常" if status == 1 else "正常"
-            status_item = QTableWidgetItem(status_text)
-            status_item.setForeground(QColor("#ef4444" if status == 1 else "#4ade80"))
+            cfg = self._status_color(status)
+            status_item = QTableWidgetItem(cfg['label'])
+            status_item.setForeground(QColor(cfg['color']))
             self.label_table.setItem(i, 3, status_item)
 
             length_item = QTableWidgetItem(str(end - start + 1))
@@ -964,7 +1021,8 @@ class Annotator(QMainWindow):
         help_text = (
             "快捷键:\n"
             "  0        - 切换正常模式 (状态=0)\n"
-            "  1        - 切换异常模式 (状态=1)\n"
+            "  1        - 切换敲击模式 (状态=1)\n"
+            "  2        - 切换异常振动模式 (状态=2)\n"
             "  Ctrl+S   - 保存标签到文件\n"
             "  Ctrl+L   - 选择显示列\n"
             "  Ctrl+O   - 打开数据目录\n"
@@ -975,7 +1033,9 @@ class Annotator(QMainWindow):
             "  双击表格  - 导航跳转到对应区间\n\n"
             "菜单栏:\n"
             "  文件 → 保存标签 / 打开数据目录\n"
-            "  视图 → 选择显示列 / 自动选择默认列"
+            "  视图 → 选择显示列 / 自动选择默认列\n\n"
+            "配置文件:\n"
+            "  annotator_config.json 保存数据目录、标签目录"
         )
         QMessageBox.information(self, "快捷键帮助", help_text)
 
@@ -995,11 +1055,15 @@ class Annotator(QMainWindow):
             return
 
         if key == Qt.Key_0:
-            self.radio_normal.setChecked(True)
+            self.mode_radios[0].setChecked(True)
             return
 
         if key == Qt.Key_1:
-            self.radio_anomaly.setChecked(True)
+            self.mode_radios[1].setChecked(True)
+            return
+
+        if key == Qt.Key_2:
+            self.mode_radios[2].setChecked(True)
             return
 
         if key == Qt.Key_H:
