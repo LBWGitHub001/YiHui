@@ -15,9 +15,9 @@ from PySide6.QtWidgets import (
     QGroupBox, QLineEdit, QSplitter, QStyleFactory, QFrame,
     QSizePolicy, QComboBox, QTableWidget, QTableWidgetItem,
     QHeaderView, QAbstractItemView, QMessageBox, QButtonGroup, QRadioButton,
-    QDialog, QDialogButtonBox, QScrollBar,
+    QDialog, QDialogButtonBox, QScrollBar, QMenu,
 )
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, Signal, QPoint
 from PySide6.QtGui import QFont, QColor, QKeyEvent, QAction
 
 import matplotlib
@@ -301,6 +301,9 @@ class Annotator(QMainWindow):
         self.marking = False
         self.selected_label_idx = -1
         self.label_spans = []
+        self.edit_label_idx = -1
+        self.edit_anchor = None
+        self.edit_orig = None
 
         self._load_config()
         self._setup_ui()
@@ -826,19 +829,30 @@ class Annotator(QMainWindow):
             cfg = self._status_color(status)
             fg_color = cfg['color']
             marker = cfg['marker']
-            alpha = 0.25 if i != self.selected_label_idx else 0.55
-            ec = fg_color if i == self.selected_label_idx else 'none'
-            lw = 1.5 if i == self.selected_label_idx else 0
+            is_edit = (i == self.edit_label_idx)
+            is_selected = (i == self.selected_label_idx)
+            alpha = 0.55 if is_edit else (0.4 if is_selected else 0.22)
+            ec = fg_color if (is_edit or is_selected) else 'none'
+            lw = 2 if is_edit else (1.5 if is_selected else 0)
             span = ax.axvspan(start, end, alpha=alpha, facecolor=fg_color,
-                               edgecolor=ec, linewidth=lw)
+                               edgecolor=ec, linewidth=lw, linestyle='-' if is_edit else '-')
             self.label_spans.append(span)
+
+            if is_edit:
+                h_y = ax.get_ylim()[1] * 0.85
+                h_size = (ax.get_ylim()[1] - ax.get_ylim()[0]) * 0.08
+                self.label_spans.append(ax.axvline(start, ymin=0.05, ymax=0.95, color='#ffffff', linewidth=2, alpha=0.9, linestyle='--'))
+                self.label_spans.append(ax.axvline(end, ymin=0.05, ymax=0.95, color='#ffffff', linewidth=2, alpha=0.9, linestyle='--'))
+                left_label = ax.text(start, h_y, '◀', ha='right', va='center', fontsize=9, color='#ffffff', alpha=0.9)
+                right_label = ax.text(end, h_y, '▶', ha='left', va='center', fontsize=9, color='#ffffff', alpha=0.9)
+                self.label_spans.extend([left_label, right_label])
 
             mid = (start + end) / 2
             _, y_max = ax.get_ylim()
             txt = ax.text(mid, y_max * 0.95, marker,
                           ha='center', va='top', fontsize=14,
                           color=fg_color, alpha=0.8,
-                          fontweight='bold' if i == self.selected_label_idx else 'normal')
+                          fontweight='bold' if (is_edit or is_selected) else 'normal')
             self.label_spans.append(txt)
 
         if self.marking and self.drag_start is not None:
@@ -872,32 +886,96 @@ class Annotator(QMainWindow):
             f"color:{cfg['color']};font-size:11px;padding:2px 4px;background:#0d0d0d;border-radius:4px"
         )
 
+    def _hit_test_label(self, xdata):
+        margin = 5
+        for i, (start, end, _) in enumerate(self.labels):
+            if start - margin <= xdata <= end + margin:
+                if abs(xdata - start) <= margin:
+                    return i, 'left'
+                if abs(xdata - end) <= margin:
+                    return i, 'right'
+                if start <= xdata <= end:
+                    return i, 'move'
+        return -1, None
+
     def _on_canvas_press(self, event):
         if self.dataframe is None:
             return
         if event.inaxes is None:
             return
-        if event.button != 1:
-            return
         if self.toolbar.mode != '':
             return
+        xdata = event.xdata
+        if xdata is None:
+            return
+
+        if event.button == 3:
+            hit_idx, _ = self._hit_test_label(xdata)
+            if hit_idx >= 0:
+                self.selected_label_idx = hit_idx
+                self._update_plot()
+                self._update_label_table()
+                self._show_label_context_menu(event)
+            return
+
+        if event.button != 1:
+            return
+
+        hit_idx, hit_part = self._hit_test_label(xdata)
+        if hit_idx >= 0:
+            self.selected_label_idx = hit_idx
+            self.edit_label_idx = hit_idx
+            self.edit_anchor = hit_part
+            s, e, t = self.labels[hit_idx]
+            self.edit_orig = (s, e, t)
+            cfg = self._status_color(t)
+            part_text = {'left': '左边界', 'right': '右边界', 'move': '整体平移'}.get(hit_part, '')
+            self.mark_info.setText(f"编辑[{cfg['label']}]: {part_text} — 拖拽调整, 右键改标签, Esc退出")
+            self.mark_info.setStyleSheet(f"color:{cfg['color']};font-size:11px;padding:2px 4px;background:#0d0d0d;border-radius:4px")
+            self._update_label_table()
+            self._update_plot()
+            return
+
         if self.label_status < 0:
             self.mark_info.setText("请先在右侧选择标注模式 (0=正常 1=敲击 2=异常振动)")
             self.mark_info.setStyleSheet("color:#fbbf24;font-size:11px;padding:2px 4px;background:#0d0d0d;border-radius:4px")
-            return
-
-        xdata = event.xdata
-        if xdata is None:
             return
 
         self.marking = True
         self.drag_start = int(round(xdata))
         self.drag_start = max(1, min(self.drag_start, len(self.dataframe)))
         self.drag_end = None
+        self.edit_label_idx = -1
+        self.edit_anchor = None
+        self.edit_orig = None
 
         self._update_plot()
 
     def _on_canvas_motion(self, event):
+        if self.edit_label_idx >= 0 and self.edit_anchor is not None:
+            xdata = event.xdata
+            if xdata is None:
+                return
+            x = int(round(xdata))
+            n_rows = len(self.dataframe)
+            x = max(1, min(x, n_rows))
+            idx = self.edit_label_idx
+            start, end, status = self.labels[idx]
+            min_w = 2
+
+            if self.edit_anchor == 'move':
+                width = self.edit_orig[1] - self.edit_orig[0]
+                ns = max(1, min(x - width // 2, n_rows - width))
+                self.labels[idx] = (ns, ns + width, status)
+            elif self.edit_anchor == 'left':
+                self.labels[idx] = (max(1, min(x, end - min_w)), end, status)
+            elif self.edit_anchor == 'right':
+                self.labels[idx] = (start, min(max(x, start + min_w), n_rows), status)
+
+            self._update_label_table()
+            self._update_plot()
+            return
+
         if not self.marking:
             return
         if event.inaxes is None:
@@ -912,6 +990,21 @@ class Annotator(QMainWindow):
         self._update_plot()
 
     def _on_canvas_release(self, event):
+        if self.edit_label_idx >= 0:
+            if self.edit_orig:
+                _, _, old_status = self.edit_orig
+                new_start, new_end, new_status = self.labels[self.edit_label_idx]
+                if (new_start, new_end, new_status) != self.edit_orig:
+                    cfg = self._status_color(new_status)
+                    self.mark_info.setText(f"已调整[{cfg['label']}]: [{new_start}, {new_end}] · 已自动保存")
+                    self.mark_info.setStyleSheet(f"color:{cfg['color']};font-size:11px;padding:2px 4px;background:#0d0d0d;border-radius:4px")
+                    self._auto_save()
+            self.edit_label_idx = -1
+            self.edit_anchor = None
+            self.edit_orig = None
+            self._update_plot()
+            return
+
         if not self.marking:
             return
         if event.inaxes is None and event.xdata is None:
@@ -949,6 +1042,29 @@ class Annotator(QMainWindow):
 
         self._add_label_interval(start, end, self.label_status)
         self._update_plot()
+
+    def _show_label_context_menu(self, event):
+        menu = QMenu(self)
+        for sid in [0, 1, 2]:
+            cfg = STATUS_CONFIG[sid]
+            act = menu.addAction(f"{cfg['marker']}  {cfg['label']} ({sid})")
+            act.triggered.connect(lambda checked, s=sid: self._change_label_status(s))
+        menu.addSeparator()
+        act_del = menu.addAction("删除")
+        act_del.triggered.connect(self._delete_selected_label)
+        pos = self.canvas.mapToGlobal(QPoint(
+            int(event.guiEvent.pos().x()), int(event.guiEvent.pos().y())))
+        menu.exec(pos)
+
+    def _change_label_status(self, new_status):
+        if 0 <= self.selected_label_idx < len(self.labels):
+            start, end, _ = self.labels[self.selected_label_idx]
+            self.labels[self.selected_label_idx] = (start, end, new_status)
+            self.mark_info.setText(f"已改为 {self._status_text(new_status)} · 已自动保存")
+            self.mark_info.setStyleSheet(f"color:{self._status_color(new_status)['color']};font-size:11px;padding:2px 4px;background:#0d0d0d;border-radius:4px")
+            self._update_label_table()
+            self._update_plot()
+            self._auto_save()
 
     def _on_scroll(self, event):
         if event.xdata is None or event.inaxes is None:
@@ -1154,17 +1270,19 @@ class Annotator(QMainWindow):
     def _show_help(self):
         help_text = (
             "快捷键:\n"
-            "  0/1/2    - 切换标注模式 (正常/敲击/异常振动)\n"
+            "  0/1/2    - 切换标注模式 (编辑时=改标签)\n"
             "  Ctrl+滚轮 - 以鼠标位置为中心缩放横轴\n"
             "  底部横条  - 横向平移视图\n"
             "  Ctrl+S   - 保存标签到文件\n"
             "  Ctrl+L   - 选择显示列\n"
             "  Ctrl+O   - 打开数据目录\n"
             "  Del      - 删除选中的区间\n"
-            "  Esc      - 取消当前拖拽标记\n"
+            "  Esc      - 退出编辑/取消拖拽标记\n"
             "  H        - 显示此帮助\n"
-            "  鼠标拖拽  - 在图表上按住左键拖拽标记区间\n"
+            "  左键拖拽  - 空白区=新建标记, 区间上=编辑\n"
+            "  右键区间  - 弹出菜单改标签/删除\n"
             "  双击表格  - 导航跳转到对应区间\n\n"
+            "编辑模式: 拖拽区间中间=平移 拖拽边线=缩放 0/1/2=改标签\n\n"
             "菜单栏:\n"
             "  文件 → 保存标签 / 打开数据目录\n"
             "  视图 → 选择显示列 / 自动选择默认列\n\n"
@@ -1177,6 +1295,17 @@ class Annotator(QMainWindow):
         key = event.key()
 
         if key == Qt.Key_Escape:
+            if self.edit_label_idx >= 0:
+                if self.edit_orig:
+                    self.labels[self.edit_label_idx] = self.edit_orig
+                self.edit_label_idx = -1
+                self.edit_anchor = None
+                self.edit_orig = None
+                self.mark_info.setText("已退出编辑模式")
+                self.mark_info.setStyleSheet("color:#64748b;font-size:11px;padding:2px 4px;background:#0d0d0d;border-radius:4px")
+                self._update_label_table()
+                self._update_plot()
+                return
             if self.marking:
                 self._cancel_marking()
                 self.mark_info.setText("已取消标记")
@@ -1189,15 +1318,24 @@ class Annotator(QMainWindow):
             return
 
         if key == Qt.Key_0:
-            self.mode_radios[0].setChecked(True)
+            if self.edit_label_idx >= 0:
+                self._change_label_status(0)
+            else:
+                self.mode_radios[0].setChecked(True)
             return
 
         if key == Qt.Key_1:
-            self.mode_radios[1].setChecked(True)
+            if self.edit_label_idx >= 0:
+                self._change_label_status(1)
+            else:
+                self.mode_radios[1].setChecked(True)
             return
 
         if key == Qt.Key_2:
-            self.mode_radios[2].setChecked(True)
+            if self.edit_label_idx >= 0:
+                self._change_label_status(2)
+            else:
+                self.mode_radios[2].setChecked(True)
             return
 
         if key == Qt.Key_H:
