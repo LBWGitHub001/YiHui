@@ -87,6 +87,51 @@ class FeatureExtractor(nn.Module):
         return self.num_groups * self.branch_output_dim
 
 
+class RNNFeatureExtractor(nn.Module):
+    def __init__(self, window_size, group_indices,
+                 rnn_type='gru', hidden_dim=128, num_layers=2,
+                 dropout=0.3, bidirectional=True):
+        super().__init__()
+        self.window_size = window_size
+        input_features = sum(len(gi) for gi in group_indices)
+
+        rnn_cls = nn.GRU if rnn_type == 'gru' else nn.LSTM
+        self.rnn = rnn_cls(
+            input_size=input_features,
+            hidden_size=hidden_dim,
+            num_layers=num_layers,
+            dropout=dropout if num_layers > 1 else 0,
+            bidirectional=bidirectional,
+            batch_first=True,
+        )
+        self.rnn_type = rnn_type
+        self.num_layers = num_layers
+        self.bidirectional = bidirectional
+        self._output_dim = hidden_dim * (2 if bidirectional else 1)
+
+    def forward(self, x):
+        B = x.size(0)
+        if x.dim() == 2:
+            x = x.view(B, self.window_size, -1)
+
+        out, h_n = self.rnn(x)
+
+        if self.bidirectional:
+            if self.rnn_type == 'lstm':
+                h_n = h_n[0]
+            forward_h = h_n[-2, :, :]
+            backward_h = h_n[-1, :, :]
+            return torch.cat([forward_h, backward_h], dim=-1)
+        else:
+            if self.rnn_type == 'lstm':
+                h_n = h_n[0]
+            return h_n[-1]
+
+    @property
+    def output_dim(self):
+        return self._output_dim
+
+
 class DetectionHead(nn.Module):
     def __init__(self, input_dim, window_size, merge_hidden=(128, 64),
                  num_classes=2, dropout=0.3, activation='relu',
@@ -104,15 +149,6 @@ class DetectionHead(nn.Module):
 
 
 class MultiBranchMLP(nn.Module):
-    """
-    敲击检测模型: 共享特征提取器 → 双检测头分流
-
-      FeatureExtractor: 多分支 MLP 提取各模态特征
-        ├── DetectionHead (非1 vs 1): 敲击二分类 (B, ws, 2)
-        └── DetectionHead (非2 vs 2): 异常振动二分类 (B, ws, 2)
-
-    推理合并: 双头 log-odds → 3 类 logits (正常 / 敲击 / 异常振动)
-    """
     def __init__(self, window_size,
                  branch_hidden=BRANCH_HIDDEN,
                  merge_hidden=MERGE_HIDDEN,
@@ -120,18 +156,31 @@ class MultiBranchMLP(nn.Module):
                  activation='relu',
                  normalization='batch',
                  group_indices=None,
-                 num_classes=NUM_CLASSES):
+                 num_classes=NUM_CLASSES,
+                 backbone='rnn',
+                 rnn_type='gru',
+                 rnn_hidden=128,
+                 rnn_layers=2,
+                 rnn_bidirectional=True):
         super().__init__()
         self.window_size = window_size
         self.num_classes = num_classes
 
         gi = group_indices if group_indices is not None else GROUP_INDICES
 
-        self.feature_extractor = FeatureExtractor(
-            window_size=window_size, group_indices=gi,
-            branch_hidden=branch_hidden, dropout=dropout,
-            activation=activation, normalization=normalization,
-        )
+        if backbone == 'rnn':
+            self.feature_extractor = RNNFeatureExtractor(
+                window_size=window_size, group_indices=gi,
+                rnn_type=rnn_type, hidden_dim=rnn_hidden,
+                num_layers=rnn_layers, dropout=dropout,
+                bidirectional=rnn_bidirectional,
+            )
+        else:
+            self.feature_extractor = FeatureExtractor(
+                window_size=window_size, group_indices=gi,
+                branch_hidden=branch_hidden, dropout=dropout,
+                activation=activation, normalization=normalization,
+            )
 
         feat_dim = self.feature_extractor.output_dim
 
@@ -166,7 +215,7 @@ class MultiBranchMLP(nn.Module):
         return probs / probs.sum(dim=-1, keepdims=True)
 
     def forward_logits(self, x):
-        return torch.softmax(self.forward(x),dim=-1)
+        return torch.softmax(self.forward(x), dim=-1)
 
 
 def multi_task_loss(logits_1, logits_2, targets):
