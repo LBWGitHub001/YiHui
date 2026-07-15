@@ -1,5 +1,6 @@
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 
 from dataset import GROUP_INDICES
 from config import BRANCH_HIDDEN, MERGE_HIDDEN, DROPOUT, NUM_CLASSES
@@ -36,12 +37,6 @@ def get_normalization(name, dim):
 
 def _build_mlp(input_dim, hidden_dims, dropout=0.3,
                activation='relu', normalization='batch'):
-    """
-    构建可配置 MLP:
-      hidden_dims 是全部层的维度列表，最后一维是输出维度。
-      每层: Linear → Norm → Activation → Dropout
-      最后一层仅 Linear.
-    """
     layers = []
     prev_dim = input_dim
     for h_dim in hidden_dims[:-1]:
@@ -56,14 +51,6 @@ def _build_mlp(input_dim, hidden_dims, dropout=0.3,
 
 
 class FeatureExtractor(nn.Module):
-    """
-    多分支特征提取器 — 每个物理模态独立 MLP 提取特征。
-
-    输入 (B, ws*N) 或 (B, ws, N) → 各分支展平 → 独立 MLP → concat 输出
-
-    分支分组由 group_indices 定义，每组对应一种传感器模态
-    (加速度幅值 / 速度幅值 / 脉冲系数 / 速度RMS 等)。
-    """
     def __init__(self, window_size, group_indices,
                  branch_hidden=(64, 48), dropout=0.3,
                  activation='relu', normalization='batch'):
@@ -101,11 +88,6 @@ class FeatureExtractor(nn.Module):
 
 
 class DetectionHead(nn.Module):
-    """
-    检测头 — MLP 将特征映射到逐时间步分类 logits。
-
-    输入 (B, feature_dim) → MLP → 输出 (B, window_size, num_classes)
-    """
     def __init__(self, input_dim, window_size, merge_hidden=(128, 64),
                  num_classes=2, dropout=0.3, activation='relu',
                  normalization='batch'):
@@ -123,14 +105,13 @@ class DetectionHead(nn.Module):
 
 class MultiBranchMLP(nn.Module):
     """
-    完整敲击检测模型: FeatureExtractor + DetectionHead
+    敲击检测模型: 共享特征提取器 → 双检测头分流
 
-      输入 (B, ws*12)
-        ├── FeatureExtractor: 多分支 MLP 提取各模态特征
-        └── DetectionHead:    MLP 融合 → 逐点 2 分类 logits
-                               输出 (B, ws, num_classes)
+      FeatureExtractor: 多分支 MLP 提取各模态特征
+        ├── DetectionHead (非1 vs 1): 敲击二分类 (B, ws, 2)
+        └── DetectionHead (非2 vs 2): 异常振动二分类 (B, ws, 2)
 
-    分支数量、分组方式、层数和维度均可配置。
+    推理合并: 双头 log-odds → 3 类 logits (正常 / 敲击 / 异常振动)
     """
     def __init__(self, window_size,
                  branch_hidden=BRANCH_HIDDEN,
@@ -152,17 +133,44 @@ class MultiBranchMLP(nn.Module):
             activation=activation, normalization=normalization,
         )
 
-        self.detection_head = DetectionHead(
-            input_dim=self.feature_extractor.output_dim,
-            window_size=window_size, merge_hidden=merge_hidden,
-            num_classes=num_classes, dropout=dropout,
-            activation=activation, normalization=normalization,
+        feat_dim = self.feature_extractor.output_dim
+
+        self.head_knock = DetectionHead(
+            input_dim=feat_dim, window_size=window_size,
+            merge_hidden=merge_hidden, num_classes=2,
+            dropout=dropout, activation=activation,
+            normalization=normalization,
+        )
+
+        self.head_vibration = DetectionHead(
+            input_dim=feat_dim, window_size=window_size,
+            merge_hidden=merge_hidden, num_classes=2,
+            dropout=dropout, activation=activation,
+            normalization=normalization,
         )
 
         self.register_buffer('group_cols_0',
                              torch.tensor(gi[0], dtype=torch.long),
                              persistent=False)
 
-    def forward(self, x):
+    def forward_heads(self, x):
         feats = self.feature_extractor(x)
-        return self.detection_head(feats)
+        return self.head_knock(feats), self.head_vibration(feats)
+
+    def forward(self, x):
+        logits_1, logits_2 = self.forward_heads(x)
+        return self._merge(logits_1, logits_2)
+
+    def _merge(self, logits_1, logits_2):
+        logit_0 = torch.zeros_like(logits_1[..., :1])
+        logit_1 = logits_1[..., 1:2] - logits_1[..., 0:1]
+        logit_2 = logits_2[..., 1:2] - logits_2[..., 0:1]
+        return torch.cat([logit_0, logit_1, logit_2], dim=-1)
+
+
+def multi_task_loss(logits_1, logits_2, targets):
+    labels_1 = (targets == 1).long()
+    labels_2 = (targets == 2).long()
+    loss_1 = F.cross_entropy(logits_1.view(-1, 2), labels_1.view(-1))
+    loss_2 = F.cross_entropy(logits_2.view(-1, 2), labels_2.view(-1))
+    return loss_1 + loss_2

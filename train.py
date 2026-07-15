@@ -24,7 +24,7 @@ from config import (DATA_DIR, DATA_SUBDIR, WINDOW_SIZE, STRIDE,
                     EARLY_STOP_PATIENCE, SCHEDULER_FACTOR, SCHEDULER_PATIENCE,
                     NUM_WORKERS, MODEL_PATH,
                     BRANCH_HIDDEN, MERGE_HIDDEN, DROPOUT)
-from model import MultiBranchMLP
+from model import MultiBranchMLP, multi_task_loss
 from dataset import KnockDataset, interval_vote, compute_global_stats, get_all_ids
 from loss import ce_loss
 
@@ -85,7 +85,6 @@ def main():
                            branch_hidden=BRANCH_HIDDEN,
                            merge_hidden=MERGE_HIDDEN,
                            dropout=DROPOUT).to(device)
-    criterion = ce_loss
     optimizer = torch.optim.AdamW(model.parameters(), lr=LEARNING_RATE,
                                   weight_decay=WEIGHT_DECAY)
     scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(
@@ -103,8 +102,8 @@ def main():
         for x, y in train_loader:
             x, y = x.to(device), y.to(device)
             optimizer.zero_grad()
-            pred = model(x)
-            loss = criterion(pred, y)
+            logits_1, logits_2 = model.forward_heads(x)
+            loss = multi_task_loss(logits_1, logits_2, y)
             loss.backward()
             optimizer.step()
             train_loss += loss.item()
@@ -117,7 +116,7 @@ def main():
             for x, y in val_loader:
                 x, y = x.to(device), y.to(device)
                 pred = model(x)
-                loss = criterion(pred, y)
+                loss = ce_loss(pred, y)
                 val_loss += loss.item()
                 pred_cls = pred.argmax(dim=-1)
                 correct += (pred_cls == y).sum().item()
@@ -162,7 +161,7 @@ def main():
         for x, y in test_loader:
             x, y = x.to(device), y.to(device)
             pred = model(x)
-            test_loss += criterion(pred, y).item()
+            test_loss += ce_loss(pred, y).item()
             pred_cls = pred.argmax(dim=-1)
             test_correct += (pred_cls == y).sum().item()
             test_total += y.numel()

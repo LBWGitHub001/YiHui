@@ -35,7 +35,7 @@ import yaml
 from torch.utils.data import DataLoader
 
 from dataset import KnockDataset, interval_vote, compute_global_stats, get_all_ids
-from model import MultiBranchMLP
+from model import MultiBranchMLP, multi_task_loss
 from loss import ce_loss
 
 # ============================================================
@@ -163,7 +163,6 @@ def train_and_eval(cfg, data_dir, device, quick=False):
                            merge_hidden=merge_hidden,
                            dropout=dropout).to(device)
 
-    criterion = ce_loss
     optimizer = torch.optim.AdamW(model.parameters(), lr=lr,
                                   weight_decay=weight_decay)
     scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(
@@ -178,7 +177,8 @@ def train_and_eval(cfg, data_dir, device, quick=False):
         for x, y in train_loader:
             x, y = x.to(device), y.to(device)
             optimizer.zero_grad()
-            loss = criterion(model(x), y)
+            logits_1, logits_2 = model.forward_heads(x)
+            loss = multi_task_loss(logits_1, logits_2, y)
             loss.backward()
             optimizer.step()
 
@@ -187,7 +187,7 @@ def train_and_eval(cfg, data_dir, device, quick=False):
         with torch.no_grad():
             for x, y in val_loader:
                 x, y = x.to(device), y.to(device)
-                val_loss += criterion(model(x), y).item()
+                val_loss += ce_loss(model(x), y).item()
         val_loss /= len(val_loader)
 
         scheduler.step(val_loss)
