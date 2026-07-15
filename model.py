@@ -6,8 +6,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from mlp_extractor import _build_mlp, _ACTIVATIONS, _NORMALIZATIONS, FeatureExtractor
-from rnn_extractor import RNNFeatureExtractor
+from extractors import _build_mlp, FeatureExtractor, RNNFeatureExtractor
 
 _CFG = yaml.safe_load(open(Path(os.environ.get('YH_CONFIG_PATH',
                          Path(__file__).parent / 'config.yaml'))))

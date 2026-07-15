@@ -43,7 +43,7 @@ from torch.utils.data import DataLoader
 from dataset import (KnockDataset, interval_vote, compute_global_stats,
                      get_all_ids)
 from model import MultiBranchMLP, multi_task_loss
-from mlp_extractor import _ACTIVATIONS, _NORMALIZATIONS
+from extractors import _ACTIVATIONS, _NORMALIZATIONS
 from loss import ce_loss
 
 CFG_PATH = Path(__file__).parent / 'config.yaml'
