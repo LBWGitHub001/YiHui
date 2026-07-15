@@ -355,16 +355,19 @@ class Annotator(QMainWindow):
             self.info_label.setText(f"加载失败: {e}")
             return
         self.current_file = filepath
+        self.selected_columns.clear()
         n_rows, n_cols = self.dataframe.shape
         self.info_label.setText(f"{Path(filepath).name}  |  {n_rows} 行 × {n_cols} 列")
         self._build_column_ui()
         self._auto_select_defaults()
         self._update_plot()
+        self._update_legend()
 
     def _build_column_ui(self):
         while self.col_layout.count():
             child = self.col_layout.takeAt(0)
             if child.widget():
+                child.widget().blockSignals(True)
                 child.widget().deleteLater()
         self.column_checkboxes.clear()
 
@@ -403,6 +406,8 @@ class Annotator(QMainWindow):
                 cb.setChecked(False)
 
     def _on_col_toggle(self, col_name, checked):
+        if self.dataframe is None or col_name not in self.dataframe.columns:
+            return
         if checked:
             self.selected_columns.add(col_name)
         else:
