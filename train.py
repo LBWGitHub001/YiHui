@@ -16,6 +16,7 @@ if _args.config is not None:
 import random
 import numpy as np
 import torch
+import torch.nn.functional as F
 from torch.utils.data import DataLoader
 
 from config import (DATA_DIR, DATA_SUBDIR, WINDOW_SIZE, STRIDE,
@@ -204,18 +205,22 @@ def main():
     test_acc = test_correct / test_total
     print(f'Test Loss: {test_loss:.4f} | Test Acc: {test_acc:.4f}')
 
-    # --- 区间投票评估 ---
-    print('\n=== Interval Vote Evaluation ===')
+    # --- 区间投票评估 (stateful RNN 跨窗口连续记忆) ---
+    print('\n=== Interval Vote Evaluation (stateful) ===')
     all_preds = []
     with torch.no_grad():
         for fid in test_ids:
             ds = KnockDataset(DATA_DIR, [fid], WINDOW_SIZE, STRIDE)
-            loader = DataLoader(ds, batch_size=BATCH_SIZE, shuffle=False,
-                                num_workers=NUM_WORKERS)
+            loader = DataLoader(ds, batch_size=1, shuffle=False, num_workers=0)
+            h = None
             for x, _ in loader:
                 x = x.to(device)
-                pred = model.forward_logits(x)
-                all_preds.append(pred.cpu())
+                logits_1, logits_2, h = model.forward_stateful(x, h)
+                logit_knock = logits_1[..., 1:2] - logits_1[..., 0:1]
+                logit_vibration = logits_2[..., 1:2] - logits_2[..., 0:1]
+                logit_normal = torch.zeros_like(logit_knock)
+                logits_3 = torch.cat([logit_normal, logit_knock, logit_vibration], dim=-1)
+                all_preds.append(logits_3.cpu())
 
     all_preds = torch.cat(all_preds, dim=0)
     results = interval_vote(all_preds, test_ids, DATA_DIR,

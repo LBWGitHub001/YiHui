@@ -67,18 +67,24 @@ def plot_single_file(fid, model, device, save_dir, g_means, g_stds):
 
     ds = KnockDataset(DATA_DIR, [fid], WINDOW_SIZE, STRIDE,
                       global_means=g_means, global_stds=g_stds)
-    loader = DataLoader(ds, batch_size=INFERENCE_BATCH_SIZE, shuffle=False,
-                        num_workers=NUM_WORKERS)
+    loader = DataLoader(ds, batch_size=1, shuffle=False, num_workers=0)
 
     all_probs = []
     all_logits_list = []
     with torch.no_grad():
+        h = None
         for x, _ in loader:
             x = x.to(device)
-            prob = model(x)
-            all_probs.append(prob.cpu().numpy())
-            logits = model.forward_logits(x)
-            all_logits_list.append(logits.cpu().numpy())
+            logits_1, logits_2, h = model.forward_stateful(x, h)
+            probs = model.forward(x)
+            all_probs.append(probs.cpu().numpy())
+            logit_knock = logits_1[..., 1:2] - logits_1[..., 0:1]
+            logit_vibration = logits_2[..., 1:2] - logits_2[..., 0:1]
+            logit_normal = np.zeros_like(logit_knock.cpu().numpy())
+            logits_3 = np.concatenate([logit_normal,
+                                        logit_knock.cpu().numpy(),
+                                        logit_vibration.cpu().numpy()], axis=-1)
+            all_logits_list.append(logits_3)
 
     all_probs = np.concatenate(all_probs, axis=0)
     all_logits_raw = np.concatenate(all_logits_list, axis=0)

@@ -109,23 +109,25 @@ class RNNFeatureExtractor(nn.Module):
         self.bidirectional = bidirectional
         self._output_dim = hidden_dim * (2 if bidirectional else 1)
 
-    def forward(self, x):
-        B = x.size(0)
-        if x.dim() == 2:
-            x = x.view(B, self.window_size, -1)
-
-        out, h_n = self.rnn(x)
-
+    def _extract_hidden(self, h_n):
+        if self.rnn_type == 'lstm':
+            h_n = h_n[0]
         if self.bidirectional:
-            if self.rnn_type == 'lstm':
-                h_n = h_n[0]
             forward_h = h_n[-2, :, :]
             backward_h = h_n[-1, :, :]
             return torch.cat([forward_h, backward_h], dim=-1)
-        else:
-            if self.rnn_type == 'lstm':
-                h_n = h_n[0]
-            return h_n[-1]
+        return h_n[-1]
+
+    def forward_stateful(self, x, h0=None):
+        B = x.size(0)
+        if x.dim() == 2:
+            x = x.view(B, self.window_size, -1)
+        out, h_n = self.rnn(x, h0)
+        return self._extract_hidden(h_n), h_n
+
+    def forward(self, x):
+        feats, _ = self.forward_stateful(x, h0=None)
+        return feats
 
     @property
     def output_dim(self):
@@ -205,6 +207,10 @@ class MultiBranchMLP(nn.Module):
     def forward_heads(self, x):
         feats = self.feature_extractor(x)
         return self.head_knock(feats), self.head_vibration(feats)
+
+    def forward_stateful(self, x, h0=None):
+        feats, h = self.feature_extractor.forward_stateful(x, h0)
+        return self.head_knock(feats), self.head_vibration(feats), h
 
     def forward(self, x):
         logits_1, logits_2 = self.forward_heads(x)
