@@ -1,7 +1,7 @@
 import torch
 import torch.nn as nn
 
-from dataset import GROUP_INDICES, FEAT_PER_GROUP
+from dataset import GROUP_INDICES
 from config import BRANCH_HIDDEN, MERGE_HIDDEN, DROPOUT, NUM_CLASSES
 
 _ACTIVATIONS = {

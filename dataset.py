@@ -8,13 +8,12 @@ from config import (DATA_DIR, DATA_SUBDIR, LABEL_SUBDIR,
                     CSV_DELIMITER, CSV_SKIPROWS,
                     WINDOW_SIZE, STRIDE, VOTE_THRESHOLD)
 
-# 12列特征(去掉序号后)分为4组, 每组3个轴(X/Y/Z)
-# [0:3] 加速度幅值, [3:6] 速度幅值,
-# [6,8,10] 脉冲系数, [7,9,11] 速度RMS
+# 11列特征(去掉序号后)分为4组, 每组2~3个轴
+# [0,1] 加速度幅值(X,Z), [2:5] 速度幅值(X/Y/Z),
+# [5,7,9] 脉冲系数, [6,8,10] 速度RMS
 GROUP_NAMES = ['accel', 'vel', 'pulse_coeff', 'vel_rms']
-GROUP_INDICES = [[0, 1, 2], [3, 4, 5], [6, 8, 10], [7, 9, 11]]
+GROUP_INDICES = [[0, 1], [2, 3, 4], [5, 7, 9], [6, 8, 10]]
 NUM_GROUPS = len(GROUP_INDICES)
-FEAT_PER_GROUP = 3  # X, Y, Z 各一
 
 
 def compute_global_stats(data_dir=DATA_DIR, file_ids=None):

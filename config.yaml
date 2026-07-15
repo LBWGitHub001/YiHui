@@ -1,5 +1,5 @@
 paths:
-  data_dir: cleaned_data
+  data_dir: new_data
   data_subdir: data
   label_subdir: labels
   data_file_pattern: '{fid}_selected.csv'
