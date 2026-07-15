@@ -110,7 +110,6 @@ def main():
         print(f'  RNN layers:     {RNN_LAYERS}')
         print(f'  Bidirectional:  {RNN_BIDIRECTIONAL}')
         print(f'  Feature dim:    {model.feature_extractor.output_dim}')
-        print(f'  Training mode:  Stateful (跨窗口连续记忆, 截断BPTT)')
     else:
         print(f'  Branch hidden:  {list(BRANCH_HIDDEN)}')
         print(f'  Feature dim:    {model.feature_extractor.output_dim}')
@@ -135,29 +134,14 @@ def main():
     for epoch in range(1, EPOCHS + 1):
         model.train()
         train_loss = 0.0
-        train_steps = 0
-
-        epoch_file_order = train_ids.copy()
-        random.shuffle(epoch_file_order)
-
-        for fid in epoch_file_order:
-            ds = KnockDataset(DATA_DIR, [fid], WINDOW_SIZE, STRIDE,
-                              global_means=g_means, global_stds=g_stds)
-            h = None
-            for i in range(len(ds)):
-                x, y = ds[i]
-                x, y = x.unsqueeze(0).to(device), y.unsqueeze(0).to(device)
-                optimizer.zero_grad()
-                logits_1, logits_2, h_new = model.forward_stateful(x, h)
-                loss = multi_task_loss(logits_1, logits_2, y)
-                loss.backward()
-                optimizer.step()
-                train_loss += loss.item()
-                train_steps += 1
-                if isinstance(h_new, tuple):
-                    h = (h_new[0].detach(), h_new[1].detach())
-                else:
-                    h = h_new.detach()
+        for x, y in train_loader:
+            x, y = x.to(device), y.to(device)
+            optimizer.zero_grad()
+            logits_1, logits_2 = model.forward_heads(x)
+            loss = multi_task_loss(logits_1, logits_2, y)
+            loss.backward()
+            optimizer.step()
+            train_loss += loss.item()
 
         model.eval()
         val_loss = 0.0
@@ -173,7 +157,7 @@ def main():
                 correct += (pred_cls == y).sum().item()
                 total += y.numel()
 
-        train_loss /= max(train_steps, 1)
+        train_loss /= len(train_loader)
         val_loss /= len(val_loader)
         val_acc = correct / total if total > 0 else 0.0
 
