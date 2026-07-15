@@ -12,11 +12,12 @@ from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QPushButton, QLabel, QFileDialog, QScrollArea, QCheckBox,
     QGroupBox, QLineEdit, QSplitter, QStyleFactory, QFrame,
-    QSizePolicy, QComboBox, QTabWidget, QTableWidget, QTableWidgetItem,
+    QSizePolicy, QComboBox, QTableWidget, QTableWidgetItem,
     QHeaderView, QAbstractItemView, QMessageBox, QButtonGroup, QRadioButton,
+    QDialog, QDialogButtonBox,
 )
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QFont, QColor, QKeyEvent
+from PySide6.QtGui import QFont, QColor, QKeyEvent, QAction
 
 import matplotlib
 matplotlib.use('QtAgg')
@@ -153,15 +154,6 @@ QLineEdit {
     background: #0d0d0d; border: 1px solid #2a2a2a; border-radius: 6px;
     padding: 5px 10px; color: #bbbbbb;
 }
-QTabWidget::pane { border: 1px solid #2a2a2a; border-radius: 8px; background: #000000; }
-QTabWidget::tab-bar { left: 4px; }
-QTabBar::tab {
-    background: #0d0d0d; border: 1px solid #2a2a2a; border-bottom: none;
-    border-radius: 6px 6px 0 0; padding: 6px 16px; color: #888888;
-    margin-right: 2px;
-}
-QTabBar::tab:selected { background: #1a1a1a; color: #38bdf8; font-weight: bold; }
-QTabBar::tab:hover { color: #cccccc; }
 QTableWidget {
     background: #0d0d0d; border: 1px solid #2a2a2a; border-radius: 6px;
     gridline-color: #1a1a1a; color: #cccccc; font-size: 12px;
@@ -176,7 +168,18 @@ QRadioButton { color: #bbbbbb; spacing: 6px; font-size: 12px; }
 QRadioButton::indicator { width: 14px; height: 14px; border: 1px solid #3a3a3a; border-radius: 7px; background: #000000; }
 QRadioButton::indicator:checked { background: #38bdf8; border-color: #38bdf8; }
 QRadioButton::indicator:hover { border-color: #888888; }
+QDialog { background: #000000; }
+QDialog QGroupBox { background: #0d0d0d; }
+QDialog QScrollArea { background: #0d0d0d; border: 1px solid #2a2a2a; border-radius: 8px; }
+QDialogButtonBox QPushButton {
+    background: #0d0d0d; border: 1px solid #2a2a2a; padding: 6px 20px; color: #bbbbbb; border-radius: 6px;
+}
+QDialogButtonBox QPushButton:hover { background: #1a1a1a; color: #fff; border-color: #3a3a3a; }
 """
+
+COLUMN_ORDER = ['加速度幅值', '速度幅值', '位移幅值', '加速度原始', '加速度RMS',
+                '速度RMS', '位移RMS', '振动频率', '温度', '统计特征',
+                '谱能量', '谱能量带', '故障诊断', '基础信息', '其他']
 
 
 class LegendItem(QWidget):
@@ -197,6 +200,79 @@ class LegendItem(QWidget):
         lay.addStretch()
 
 
+class ColumnSelectDialog(QDialog):
+    def __init__(self, groups, selected_columns, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("选择显示列")
+        self.setMinimumSize(500, 500)
+        self.checkboxes = {}
+
+        layout = QVBoxLayout(self)
+        layout.setSpacing(8)
+
+        title = QLabel("勾选需要显示的传感器列")
+        title.setStyleSheet("font-weight:bold;font-size:13px;color:#38bdf8;padding:4px 0")
+        layout.addWidget(title)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setStyleSheet("QScrollArea{border:1px solid #2a2a2a;border-radius:8px;background:#0d0d0d}")
+
+        container = QWidget()
+        container_layout = QVBoxLayout(container)
+        container_layout.setSpacing(6)
+        container_layout.setContentsMargins(10, 8, 10, 8)
+
+        for gname, gcols in groups:
+            grp = QGroupBox(f"{gname} · {len(gcols)}列")
+            grp_layout = QVBoxLayout()
+            grp_layout.setSpacing(2)
+            grp_layout.setContentsMargins(4, 6, 4, 6)
+
+            for cname in gcols:
+                cb = QCheckBox(cname)
+                cb.setChecked(cname in selected_columns)
+                self.checkboxes[cname] = cb
+                grp_layout.addWidget(cb)
+
+            grp.setLayout(grp_layout)
+            container_layout.addWidget(grp)
+
+        container_layout.addStretch()
+        scroll.setWidget(container)
+        layout.addWidget(scroll, 1)
+
+        top_btn_row = QHBoxLayout()
+        btn_all = QPushButton("全选")
+        btn_all.clicked.connect(lambda: self._toggle_all(True))
+        btn_none = QPushButton("取消全选")
+        btn_none.clicked.connect(lambda: self._toggle_all(False))
+        btn_default = QPushButton("默认 (加速度幅值 X/Y/Z)")
+
+        btn_default.clicked.connect(self._select_defaults)
+        top_btn_row.addWidget(btn_all)
+        top_btn_row.addWidget(btn_none)
+        top_btn_row.addWidget(btn_default)
+        top_btn_row.addStretch()
+        layout.addLayout(top_btn_row)
+
+        btn_box = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        btn_box.accepted.connect(self.accept)
+        btn_box.rejected.connect(self.reject)
+        layout.addWidget(btn_box)
+
+    def _toggle_all(self, checked):
+        for cb in self.checkboxes.values():
+            cb.setChecked(checked)
+
+    def _select_defaults(self):
+        for name, cb in self.checkboxes.items():
+            cb.setChecked('加速度幅值' in name and any(a in name for a in ['X', 'Y', 'Z']))
+
+    def get_selected(self):
+        return {name for name, cb in self.checkboxes.items() if cb.isChecked()}
+
+
 class Annotator(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -207,7 +283,7 @@ class Annotator(QMainWindow):
         self.label_dir = BASE_DIR / "dataset" / "labels"
         self.current_file = None
         self.dataframe = None
-        self.column_checkboxes = {}
+        self.column_groups = []
         self.selected_columns = set()
 
         self.labels = []
@@ -215,8 +291,6 @@ class Annotator(QMainWindow):
         self.drag_start = None
         self.drag_end = None
         self.marking = False
-        self.temp_vline = None
-        self.temp_span = None
         self.selected_label_idx = -1
         self.label_spans = []
 
@@ -224,7 +298,47 @@ class Annotator(QMainWindow):
         self._apply_theme()
         self._refresh_file_combo()
 
+    def _setup_menubar(self):
+        menubar = self.menuBar()
+
+        file_menu = menubar.addMenu("文件")
+        act_open = QAction("打开数据目录...\tCtrl+O", self)
+        act_open.triggered.connect(self._browse_input)
+        file_menu.addAction(act_open)
+
+        act_save = QAction("保存标签\tCtrl+S", self)
+        act_save.triggered.connect(self._save_labels)
+        file_menu.addAction(act_save)
+
+        file_menu.addSeparator()
+
+        act_quit = QAction("退出\tCtrl+Q", self)
+        act_quit.triggered.connect(self.close)
+        file_menu.addAction(act_quit)
+
+        view_menu = menubar.addMenu("视图")
+        act_cols = QAction("选择显示列...\tCtrl+L", self)
+        act_cols.triggered.connect(self._show_column_dialog)
+        view_menu.addAction(act_cols)
+
+        view_menu.addSeparator()
+
+        act_default = QAction("自动选择默认列", self)
+        act_default.triggered.connect(self._auto_select_defaults)
+        view_menu.addAction(act_default)
+
+        act_clear = QAction("清除全部列", self)
+        act_clear.triggered.connect(self._clear_all_columns)
+        view_menu.addAction(act_clear)
+
+        help_menu = menubar.addMenu("帮助")
+        act_help = QAction("快捷键说明\tH", self)
+        act_help.triggered.connect(self._show_help)
+        help_menu.addAction(act_help)
+
     def _setup_ui(self):
+        self._setup_menubar()
+
         central = QWidget()
         self.setCentralWidget(central)
         root = QVBoxLayout(central)
@@ -297,22 +411,7 @@ class Annotator(QMainWindow):
 
         splitter.addWidget(chart_container)
 
-        right = QWidget()
-        right.setFixedWidth(320)
-        right_layout = QVBoxLayout(right)
-        right_layout.setContentsMargins(4, 4, 4, 4)
-        right_layout.setSpacing(0)
-
-        self.tab_widget = QTabWidget()
-        self.tab_widget.currentChanged.connect(self._on_tab_changed)
-
-        col_panel = self._setup_col_panel()
-        label_panel = self._setup_label_panel()
-
-        self.tab_widget.addTab(col_panel, "列选择")
-        self.tab_widget.addTab(label_panel, "区间标注")
-
-        right_layout.addWidget(self.tab_widget)
+        right = self._build_label_panel()
         splitter.addWidget(right)
         splitter.setSizes([1250, 320])
 
@@ -322,41 +421,10 @@ class Annotator(QMainWindow):
         self.canvas.mpl_connect('motion_notify_event', self._on_canvas_motion)
         self.canvas.mpl_connect('button_release_event', self._on_canvas_release)
 
-    def _setup_col_panel(self):
-        panel = QWidget()
-        layout = QVBoxLayout(panel)
-        layout.setContentsMargins(8, 8, 8, 8)
-        layout.setSpacing(8)
-
-        self.col_scroll = QScrollArea()
-        self.col_scroll.setWidgetResizable(True)
-        self.col_scroll.setStyleSheet("QScrollArea{border:1px solid #2a2a2a;border-radius:8px;background:#0d0d0d}")
-        self.col_container = QWidget()
-        self.col_layout = QVBoxLayout(self.col_container)
-        self.col_layout.setSpacing(4)
-        self.col_layout.setContentsMargins(10, 8, 10, 8)
-        self.col_scroll.setWidget(self.col_container)
-        layout.addWidget(self.col_scroll, 2)
-
-        legend_label = QLabel("当前显示")
-        legend_label.setStyleSheet("color:#555555;font-size:11px;font-weight:bold;padding:0 4px")
-        layout.addWidget(legend_label)
-        self.legend_scroll = QScrollArea()
-        self.legend_scroll.setWidgetResizable(True)
-        self.legend_scroll.setStyleSheet("QScrollArea{border:1px solid #2a2a2a;border-radius:8px;background:#0d0d0d}")
-        self.legend_widget = QWidget()
-        self.legend_layout = QVBoxLayout(self.legend_widget)
-        self.legend_layout.setSpacing(1)
-        self.legend_layout.setContentsMargins(8, 6, 8, 6)
-        self.legend_layout.addStretch()
-        self.legend_scroll.setWidget(self.legend_widget)
-        layout.addWidget(self.legend_scroll, 1)
-
-        return panel
-
-    def _setup_label_panel(self):
-        panel = QWidget()
-        layout = QVBoxLayout(panel)
+    def _build_label_panel(self):
+        right = QWidget()
+        right.setFixedWidth(320)
+        layout = QVBoxLayout(right)
         layout.setContentsMargins(8, 8, 8, 8)
         layout.setSpacing(6)
 
@@ -446,13 +514,33 @@ class Annotator(QMainWindow):
         btn_save.clicked.connect(self._save_labels)
         layout.addWidget(btn_save)
 
-        shortcut_label = QLabel("快捷键: 0=正常模式 1=异常模式 S=保存 Del=删除选中 Esc=取消标记")
+        sep = QFrame()
+        sep.setFrameShape(QFrame.HLine)
+        sep.setStyleSheet("background:#1a1a1a;max-height:1px;border:none")
+        layout.addWidget(sep)
+
+        legend_header = QLabel("当前显示列")
+        legend_header.setStyleSheet("color:#555555;font-size:11px;font-weight:bold;padding:6px 2px 0")
+        layout.addWidget(legend_header)
+
+        self.legend_scroll = QScrollArea()
+        self.legend_scroll.setWidgetResizable(True)
+        self.legend_scroll.setMaximumHeight(100)
+        self.legend_scroll.setStyleSheet("QScrollArea{border:1px solid #2a2a2a;border-radius:6px;background:#0d0d0d}")
+        self.legend_widget = QWidget()
+        self.legend_layout = QVBoxLayout(self.legend_widget)
+        self.legend_layout.setSpacing(1)
+        self.legend_layout.setContentsMargins(8, 6, 8, 6)
+        self.legend_layout.addStretch()
+        self.legend_scroll.setWidget(self.legend_widget)
+        layout.addWidget(self.legend_scroll)
+
+        shortcut_label = QLabel("快捷键: 0/1=模式 拖拽=标记 Ctrl+S=保存 Del=删除 Esc=取消")
         shortcut_label.setStyleSheet("color:#444444;font-size:10px;padding:4px")
         shortcut_label.setWordWrap(True)
         layout.addWidget(shortcut_label)
 
-        layout.addStretch()
-        return panel
+        return right
 
     def _apply_theme(self):
         self.setStyleSheet(STYLE)
@@ -518,12 +606,48 @@ class Annotator(QMainWindow):
         n_rows, n_cols = self.dataframe.shape
         self.info_label.setText(f"{Path(filepath).name}  |  {n_rows} 行 × {n_cols} 列")
 
+        self._compute_column_groups()
         self._load_labels()
-        self._build_column_ui()
         self._auto_select_defaults()
         self._update_plot()
         self._update_legend()
         self._update_label_table()
+
+    def _compute_column_groups(self):
+        groups = {}
+        for col in self.dataframe.columns:
+            cat = classify_column(col)
+            groups.setdefault(cat, []).append(col)
+
+        self.column_groups = sorted(
+            groups.items(),
+            key=lambda x: COLUMN_ORDER.index(x[0]) if x[0] in COLUMN_ORDER else 99
+        )
+
+    def _show_column_dialog(self):
+        if self.dataframe is None:
+            QMessageBox.warning(self, "提示", "请先加载数据文件")
+            return
+
+        dlg = ColumnSelectDialog(self.column_groups, self.selected_columns, self)
+        if dlg.exec() == QDialog.Accepted:
+            self.selected_columns = dlg.get_selected()
+            self._update_plot()
+            self._update_legend()
+
+    def _clear_all_columns(self):
+        self.selected_columns.clear()
+        self._update_plot()
+        self._update_legend()
+
+    def _auto_select_defaults(self):
+        self.selected_columns.clear()
+        for _, gcols in self.column_groups:
+            for cname in gcols:
+                if '加速度幅值' in cname and any(a in cname for a in ['X', 'Y', 'Z']):
+                    self.selected_columns.add(cname)
+        self._update_plot()
+        self._update_legend()
 
     def _load_labels(self):
         label_dir = Path(self.label_dir_edit.text())
@@ -583,58 +707,6 @@ class Annotator(QMainWindow):
         QMessageBox.information(self, "保存成功",
             f"已保存 {len(self.labels)} 个标注区间\n→ {save_path}")
 
-    def _build_column_ui(self):
-        while self.col_layout.count():
-            child = self.col_layout.takeAt(0)
-            if child.widget():
-                child.widget().blockSignals(True)
-                child.widget().deleteLater()
-        self.column_checkboxes.clear()
-
-        groups = {}
-        for col in self.dataframe.columns:
-            cat = classify_column(col)
-            groups.setdefault(cat, []).append(col)
-
-        order = ['加速度幅值', '速度幅值', '位移幅值', '加速度原始', '加速度RMS',
-                 '速度RMS', '位移RMS', '振动频率', '温度', '统计特征',
-                 '谱能量', '谱能量带', '故障诊断', '基础信息', '其他']
-
-        sorted_groups = sorted(groups.items(),
-                               key=lambda x: order.index(x[0]) if x[0] in order else 99)
-
-        for gname, gcols in sorted_groups:
-            grp = QGroupBox(f"{gname} · {len(gcols)}列")
-            layout = QVBoxLayout()
-            layout.setSpacing(2)
-            layout.setContentsMargins(2, 4, 2, 4)
-
-            for cname in gcols:
-                cb = QCheckBox(cname)
-                cb.toggled.connect(lambda checked, c=cname: self._on_col_toggle(c, checked))
-                self.column_checkboxes[cname] = cb
-                layout.addWidget(cb)
-
-            grp.setLayout(layout)
-            self.col_layout.addWidget(grp)
-
-    def _auto_select_defaults(self):
-        for name, cb in self.column_checkboxes.items():
-            if '加速度幅值' in name and any(a in name for a in ['X', 'Y', 'Z']):
-                cb.setChecked(True)
-            else:
-                cb.setChecked(False)
-
-    def _on_col_toggle(self, col_name, checked):
-        if self.dataframe is None or col_name not in self.dataframe.columns:
-            return
-        if checked:
-            self.selected_columns.add(col_name)
-        else:
-            self.selected_columns.discard(col_name)
-        self._update_plot()
-        self._update_legend()
-
     def _update_plot(self):
         self.figure.clear()
         if self.dataframe is None:
@@ -680,29 +752,30 @@ class Annotator(QMainWindow):
         self.label_spans.clear()
 
         for i, (start, end, status) in enumerate(self.labels):
-            color = '#ef4444' if status == 1 else '#22c55e'
+            fg_color = '#ef4444' if status == 1 else '#22c55e'
             alpha = 0.25 if i != self.selected_label_idx else 0.55
-            span = ax.axvspan(start, end, alpha=alpha, color=color,
-                              edgecolor=color if i == self.selected_label_idx else 'none',
-                              linewidth=1.5 if i == self.selected_label_idx else 0)
+            ec = fg_color if i == self.selected_label_idx else 'none'
+            lw = 1.5 if i == self.selected_label_idx else 0
+            span = ax.axvspan(start, end, alpha=alpha, facecolor=fg_color,
+                               edgecolor=ec, linewidth=lw)
             self.label_spans.append(span)
 
             mid = (start + end) / 2
-            y_min, y_max = ax.get_ylim()
+            _, y_max = ax.get_ylim()
             label_text = "△" if status == 1 else "○"
             txt = ax.text(mid, y_max * 0.95, label_text,
                           ha='center', va='top', fontsize=14,
-                          color=color, alpha=0.8,
+                          color=fg_color, alpha=0.8,
                           fontweight='bold' if i == self.selected_label_idx else 'normal')
             self.label_spans.append(txt)
 
         if self.marking and self.drag_start is not None:
-            current = self.drag_end if self.drag_end is not None else self.drag_start + 0.5
-            x0 = min(self.drag_start, current)
-            x1 = max(self.drag_start, current)
-            color = '#ef4444' if self.label_status == 1 else '#22c55e'
-            span = ax.axvspan(x0, x1, alpha=0.35, color=color, linewidth=1,
-                              edgecolor=color, linestyle='--')
+            cur = self.drag_end if self.drag_end is not None else self.drag_start + 0.5
+            x0 = min(self.drag_start, cur)
+            x1 = max(self.drag_start, cur)
+            fg_color = '#ef4444' if self.label_status == 1 else '#22c55e'
+            span = ax.axvspan(x0, x1, alpha=0.35, facecolor=fg_color,
+                               edgecolor=fg_color, linewidth=1, linestyle='--')
             self.label_spans.append(span)
 
     def _update_legend(self):
@@ -717,11 +790,6 @@ class Annotator(QMainWindow):
             self.legend_layout.addWidget(item)
 
         self.legend_layout.addStretch()
-
-    def _on_tab_changed(self, idx):
-        if idx == 1:
-            self.canvas.setFocusPolicy(Qt.StrongFocus)
-            self.canvas.setFocus()
 
     def _set_label_mode(self, mode_id):
         self.label_status = mode_id
@@ -850,7 +918,7 @@ class Annotator(QMainWindow):
 
     def _on_label_double_clicked(self, row, col):
         if 0 <= row < len(self.labels):
-            start, end, status = self.labels[row]
+            start, end, _ = self.labels[row]
             self.canvas.setFocus()
             ax = self.figure.axes[0] if self.figure.axes else None
             if ax is not None:
@@ -892,6 +960,25 @@ class Annotator(QMainWindow):
         self.drag_start = None
         self.drag_end = None
 
+    def _show_help(self):
+        help_text = (
+            "快捷键:\n"
+            "  0        - 切换正常模式 (状态=0)\n"
+            "  1        - 切换异常模式 (状态=1)\n"
+            "  Ctrl+S   - 保存标签到文件\n"
+            "  Ctrl+L   - 选择显示列\n"
+            "  Ctrl+O   - 打开数据目录\n"
+            "  Del      - 删除选中的区间\n"
+            "  Esc      - 取消当前拖拽标记\n"
+            "  H        - 显示此帮助\n"
+            "  鼠标拖拽  - 在图表上按住左键拖拽标记区间\n"
+            "  双击表格  - 导航跳转到对应区间\n\n"
+            "菜单栏:\n"
+            "  文件 → 保存标签 / 打开数据目录\n"
+            "  视图 → 选择显示列 / 自动选择默认列"
+        )
+        QMessageBox.information(self, "快捷键帮助", help_text)
+
     def keyPressEvent(self, event: QKeyEvent):
         key = event.key()
 
@@ -915,22 +1002,12 @@ class Annotator(QMainWindow):
             self.radio_anomaly.setChecked(True)
             return
 
-        if key == Qt.Key_S and event.modifiers() & Qt.ControlModifier:
-            self._save_labels()
+        if key == Qt.Key_H:
+            self._show_help()
             return
 
-        if key == Qt.Key_H:
-            help_text = (
-                "快捷键:\n"
-                "  0        - 切换正常模式 (状态=0)\n"
-                "  1        - 切换异常模式 (状态=1)\n"
-                "  Ctrl+S   - 保存标签到文件\n"
-                "  Del      - 删除选中的区间\n"
-                "  Esc      - 取消当前拖拽标记\n"
-                "  鼠标拖拽  - 在图表上按住左键拖拽标记区间\n"
-                "  双击表格  - 导航跳转到对应区间"
-            )
-            QMessageBox.information(self, "快捷键帮助", help_text)
+        if key == Qt.Key_L and event.modifiers() & Qt.ControlModifier:
+            self._show_column_dialog()
             return
 
         super().keyPressEvent(event)
