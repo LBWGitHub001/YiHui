@@ -733,29 +733,36 @@ class Annotator(QMainWindow):
                 "color:#38bdf8;font-size:11px;padding:2px 4px;background:#0d0d0d;border-radius:4px"
             )
 
-    def _save_labels(self):
-        if self.dataframe is None:
-            QMessageBox.warning(self, "提示", "请先加载数据文件")
-            return
-
+    def _write_label_file(self):
+        if self.dataframe is None or self.label_dir_edit is None:
+            return None
         label_dir = Path(self.label_dir_edit.text())
         if not label_dir.exists():
             label_dir.mkdir(parents=True, exist_ok=True)
-
         fid = self._extract_file_id(self.current_file)
         save_path = label_dir / f"{fid}_clean.txt"
-
         sorted_labels = sorted(self.labels, key=lambda x: x[0])
-
         with open(save_path, 'w', encoding='utf-8') as f:
             f.write("start_index,end_index,status\n")
             for start, end, status in sorted_labels:
                 f.write(f"{start},{end},{status}\n")
+        return save_path
 
-        self.mark_info.setText(f"已保存 {len(self.labels)} 个区间 → {save_path.name}")
+    def _save_labels(self, silent=False):
+        save_path = self._write_label_file()
+        if save_path is None:
+            if not silent:
+                QMessageBox.warning(self, "提示", "请先加载数据文件")
+            return
+        msg = f"已保存 {len(self.labels)} 个区间 → {save_path.name}"
+        self.mark_info.setText(msg)
         self.mark_info.setStyleSheet("color:#4ade80;font-size:11px;padding:2px 4px;background:#0d0d0d;border-radius:4px")
-        QMessageBox.information(self, "保存成功",
-            f"已保存 {len(self.labels)} 个标注区间\n→ {save_path}")
+        if not silent:
+            QMessageBox.information(self, "保存成功",
+                f"已保存 {len(self.labels)} 个标注区间\n→ {save_path}")
+
+    def _auto_save(self):
+        self._save_labels(silent=True)
 
     def _update_plot(self):
         self.figure.clear()
@@ -934,8 +941,9 @@ class Annotator(QMainWindow):
         self.selected_label_idx = len(self.labels) - 1
         self._update_label_table()
         cfg = self._status_color(status)
-        self.mark_info.setText(f"已添加: [{start}, {end}] {cfg['label']} ({end - start + 1} 行)")
+        self.mark_info.setText(f"已添加[{cfg['label']}]: [{start}, {end}] ({end - start + 1} 行) · 已自动保存")
         self.mark_info.setStyleSheet(f"color:{cfg['color']};font-size:11px;padding:2px 4px;background:#0d0d0d;border-radius:4px")
+        self._auto_save()
 
     def _update_label_table(self):
         self.label_table.setRowCount(0)
@@ -993,10 +1001,11 @@ class Annotator(QMainWindow):
         if 0 <= row < len(self.labels):
             removed = self.labels.pop(row)
             self.selected_label_idx = -1
-            self.mark_info.setText(f"已删除: [{removed[0]}, {removed[1]}]")
+            self.mark_info.setText(f"已删除: [{removed[0]}, {removed[1]}] · 已自动保存")
             self.mark_info.setStyleSheet("color:#fbbf24;font-size:11px;padding:2px 4px;background:#0d0d0d;border-radius:4px")
             self._update_label_table()
             self._update_plot()
+            self._auto_save()
 
     def _clear_all_labels(self):
         if not self.labels:
@@ -1007,10 +1016,11 @@ class Annotator(QMainWindow):
         if reply == QMessageBox.Yes:
             self.labels.clear()
             self.selected_label_idx = -1
-            self.mark_info.setText("已清空全部标注区间")
+            self.mark_info.setText("已清空全部标注区间 · 已自动保存")
             self.mark_info.setStyleSheet("color:#64748b;font-size:11px;padding:2px 4px;background:#0d0d0d;border-radius:4px")
             self._update_label_table()
             self._update_plot()
+            self._auto_save()
 
     def _cancel_marking(self):
         self.marking = False
