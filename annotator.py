@@ -104,56 +104,56 @@ COLORS = [
 # ---- 样式表 ----
 STYLE = """
 QMainWindow, QWidget {
-    background: #0f172a; color: #e2e8f0;
+    background: #000000; color: #cccccc;
     font-family: -apple-system, 'Segoe UI', 'Noto Sans CJK SC', 'PingFang SC', Roboto, sans-serif;
     font-size: 13px;
 }
 QMenuBar {
-    background: #1e293b; border-bottom: 1px solid #334155; padding: 2px 8px; color: #cbd5e1;
+    background: #0d0d0d; border-bottom: 1px solid #2a2a2a; padding: 2px 8px; color: #cccccc;
 }
-QMenuBar::item:selected { background: #334155; border-radius: 4px; }
-QMenu { background: #1e293b; border: 1px solid #334155; border-radius: 6px; padding: 4px; color: #cbd5e1; }
+QMenuBar::item:selected { background: #2a2a2a; border-radius: 4px; }
+QMenu { background: #0d0d0d; border: 1px solid #2a2a2a; border-radius: 6px; padding: 4px; color: #cccccc; }
 QMenu::item { padding: 6px 28px; border-radius: 4px; }
-QMenu::item:selected { background: #1e3a5f; color: #38bdf8; }
+QMenu::item:selected { background: #333333; color: #ffffff; }
 QPushButton {
-    background: #1e293b; border: 1px solid #334155; border-radius: 6px;
-    padding: 6px 16px; color: #cbd5e1;
+    background: #0d0d0d; border: 1px solid #2a2a2a; border-radius: 6px;
+    padding: 6px 16px; color: #bbbbbb;
 }
-QPushButton:hover { background: #334155; color: #fff; border-color: #475569; }
-QPushButton:pressed { background: #1e3a5f; }
+QPushButton:hover { background: #1a1a1a; color: #ffffff; border-color: #3a3a3a; }
+QPushButton:pressed { background: #333333; }
 QComboBox {
-    background: #1e293b; border: 1px solid #334155; border-radius: 6px;
-    padding: 5px 12px; color: #cbd5e1; min-width: 200px;
+    background: #0d0d0d; border: 1px solid #2a2a2a; border-radius: 6px;
+    padding: 5px 12px; color: #bbbbbb; min-width: 200px;
 }
-QComboBox:hover { border-color: #475569; }
+QComboBox:hover { border-color: #3a3a3a; }
 QComboBox::drop-down { border: none; width: 24px; }
 QComboBox QAbstractItemView {
-    background: #1e293b; border: 1px solid #334155; border-radius: 4px;
-    color: #cbd5e1; selection-background-color: #1e3a5f; outline: none;
+    background: #0d0d0d; border: 1px solid #2a2a2a; border-radius: 4px;
+    color: #bbbbbb; selection-background-color: #333333; outline: none;
 }
-QScrollBar:vertical { background: #0f172a; width: 8px; border-radius: 4px; }
-QScrollBar::handle:vertical { background: #475569; border-radius: 4px; min-height: 30px; }
-QScrollBar::handle:vertical:hover { background: #64748b; }
+QScrollBar:vertical { background: #000000; width: 8px; border-radius: 4px; }
+QScrollBar::handle:vertical { background: #3a3a3a; border-radius: 4px; min-height: 30px; }
+QScrollBar::handle:vertical:hover { background: #555555; }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
-QScrollBar:horizontal { background: #0f172a; height: 8px; border-radius: 4px; }
-QScrollBar::handle:horizontal { background: #475569; border-radius: 4px; min-width: 30px; }
-QScrollBar::handle:horizontal:hover { background: #64748b; }
+QScrollBar:horizontal { background: #000000; height: 8px; border-radius: 4px; }
+QScrollBar::handle:horizontal { background: #3a3a3a; border-radius: 4px; min-width: 30px; }
+QScrollBar::handle:horizontal:hover { background: #555555; }
 QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0; }
-QCheckBox { color: #cbd5e1; spacing: 6px; font-size: 12px; }
-QCheckBox::indicator { width: 14px; height: 14px; border: 1px solid #475569; border-radius: 3px; background: #0f172a; }
-QCheckBox::indicator:checked { background: #38bdf8; border-color: #38bdf8; }
-QCheckBox::indicator:hover { border-color: #38bdf8; }
+QCheckBox { color: #bbbbbb; spacing: 6px; font-size: 12px; }
+QCheckBox::indicator { width: 14px; height: 14px; border: 1px solid #3a3a3a; border-radius: 3px; background: #000000; }
+QCheckBox::indicator:checked { background: #888888; border-color: #888888; }
+QCheckBox::indicator:hover { border-color: #888888; }
 QGroupBox {
-    background: transparent; border: 1px solid #1e293b; border-radius: 8px;
-    margin-top: 12px; padding: 16px 8px 8px 8px; font-weight: 600; color: #38bdf8; font-size: 12px;
+    background: transparent; border: 1px solid #1a1a1a; border-radius: 8px;
+    margin-top: 12px; padding: 16px 8px 8px 8px; font-weight: 600; color: #888888; font-size: 12px;
 }
 QGroupBox::title { subcontrol-origin: margin; left: 12px; padding: 0 6px; }
 QScrollArea { border: none; background: transparent; }
-QFrame#legendFrame { background: #1e293b; border: 1px solid #334155; border-radius: 8px; }
-QLabel { color: #cbd5e1; }
+QFrame#legendFrame { background: #0d0d0d; border: 1px solid #2a2a2a; border-radius: 8px; }
+QLabel { color: #cccccc; }
 QLineEdit {
-    background: #1e293b; border: 1px solid #334155; border-radius: 6px;
-    padding: 5px 10px; color: #cbd5e1;
+    background: #0d0d0d; border: 1px solid #2a2a2a; border-radius: 6px;
+    padding: 5px 10px; color: #bbbbbb;
 }
 """
 
@@ -169,7 +169,7 @@ class LegendItem(QWidget):
 
         swatch = QFrame()
         swatch.setFixedSize(14, 14)
-        swatch.setStyleSheet(f"background:{color};border-radius:3px;border:1px solid rgba(255,255,255,0.15)")
+        swatch.setStyleSheet(f"background:{color};border-radius:3px;border:1px solid rgba(255,255,255,0.1)")
         lay.addWidget(swatch)
 
         label = QLabel(name)
@@ -204,7 +204,7 @@ class Annotator(QMainWindow):
         # ====== 顶部工具栏 ======
         toolbar = QWidget()
         toolbar.setFixedHeight(42)
-        toolbar.setStyleSheet("background:#1e293b;border-bottom:1px solid #334155")
+        toolbar.setStyleSheet("background:#0d0d0d;border-bottom:1px solid #2a2a2a")
         tb_layout = QHBoxLayout(toolbar)
         tb_layout.setContentsMargins(12, 6, 12, 6)
         tb_layout.setSpacing(10)
@@ -244,7 +244,7 @@ class Annotator(QMainWindow):
         tb_layout.addStretch()
 
         self.info_label = QLabel("")
-        self.info_label.setStyleSheet("color:#64748b;font-size:12px")
+        self.info_label.setStyleSheet("color:#555555;font-size:12px")
         tb_layout.addWidget(self.info_label)
 
         root.addWidget(toolbar)
@@ -259,11 +259,11 @@ class Annotator(QMainWindow):
         chart_layout.setContentsMargins(4, 4, 4, 4)
         chart_layout.setSpacing(0)
 
-        self.figure = Figure(figsize=(10, 6), dpi=100, facecolor='#0f172a')
+        self.figure = Figure(figsize=(10, 6), dpi=100, facecolor='#000000')
         self.canvas = FigureCanvas(self.figure)
-        self.canvas.setStyleSheet("background:#0f172a")
+        self.canvas.setStyleSheet("background:#000000")
         self.toolbar = NavigationToolbar(self.canvas, self)
-        self.toolbar.setStyleSheet("background:#1e293b;border-bottom:1px solid #334155")
+        self.toolbar.setStyleSheet("background:#0d0d0d;border-bottom:1px solid #2a2a2a")
         chart_layout.addWidget(self.toolbar)
         chart_layout.addWidget(self.canvas, 1)
 
@@ -279,7 +279,7 @@ class Annotator(QMainWindow):
         # 列选择滚动区
         self.col_scroll = QScrollArea()
         self.col_scroll.setWidgetResizable(True)
-        self.col_scroll.setStyleSheet("QScrollArea{border:1px solid #334155;border-radius:8px;background:#1e293b}")
+        self.col_scroll.setStyleSheet("QScrollArea{border:1px solid #2a2a2a;border-radius:8px;background:#0d0d0d}")
         self.col_container = QWidget()
         self.col_layout = QVBoxLayout(self.col_container)
         self.col_layout.setSpacing(4)
@@ -289,11 +289,11 @@ class Annotator(QMainWindow):
 
         # 图例区
         legend_label = QLabel("当前显示")
-        legend_label.setStyleSheet("color:#64748b;font-size:11px;font-weight:bold;padding:0 4px")
+        legend_label.setStyleSheet("color:#555555;font-size:11px;font-weight:bold;padding:0 4px")
         right_layout.addWidget(legend_label)
         self.legend_scroll = QScrollArea()
         self.legend_scroll.setWidgetResizable(True)
-        self.legend_scroll.setStyleSheet("QScrollArea{border:1px solid #334155;border-radius:8px;background:#1e293b}")
+        self.legend_scroll.setStyleSheet("QScrollArea{border:1px solid #2a2a2a;border-radius:8px;background:#0d0d0d}")
         self.legend_widget = QWidget()
         self.legend_layout = QVBoxLayout(self.legend_widget)
         self.legend_layout.setSpacing(1)
@@ -417,14 +417,14 @@ class Annotator(QMainWindow):
             return
 
         ax = self.figure.add_subplot(111)
-        ax.set_facecolor('#0f172a')
-        ax.tick_params(colors='#94a3b8', labelsize=8)
+        ax.set_facecolor('#000000')
+        ax.tick_params(colors='#666666', labelsize=8)
         for spine in ax.spines.values():
-            spine.set_color('#334155')
+            spine.set_color('#2a2a2a')
             spine.set_linewidth(0.5)
-        ax.grid(True, alpha=0.12, color='#e2e8f0', linewidth=0.5)
-        ax.set_xlabel('行索引', color='#94a3b8', fontsize=9)
-        ax.set_ylabel('值', color='#94a3b8', fontsize=9)
+        ax.grid(True, alpha=0.08, color='#ffffff', linewidth=0.5)
+        ax.set_xlabel('行索引', color='#666666', fontsize=9)
+        ax.set_ylabel('值', color='#666666', fontsize=9)
 
         x = np.arange(len(self.dataframe))
         sorted_cols = sorted(self.selected_columns)
@@ -435,7 +435,7 @@ class Annotator(QMainWindow):
             ax.plot(x, vals.values, linewidth=0.6,
                     color=COLORS[i % len(COLORS)], label=cname, alpha=0.88)
 
-        ax.set_title(Path(self.current_file).name, color='#cbd5e1',
+        ax.set_title(Path(self.current_file).name, color='#999999',
                      fontsize=12, fontweight='bold', pad=10)
 
         self.figure.tight_layout(pad=1.5)
