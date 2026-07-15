@@ -1,9 +1,28 @@
+import os
+import yaml
+from pathlib import Path
+
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from config import (BRANCH_HIDDEN, MERGE_HIDDEN, DROPOUT, NUM_CLASSES,
-                    GROUP_NAMES, GROUP_INDICES)
+_CFG = yaml.safe_load(open(Path(os.environ.get('YH_CONFIG_PATH',
+                         Path(__file__).parent / 'config.yaml'))))
+
+_m = _CFG['model']
+BRANCH_HIDDEN = tuple(_m['branch_hidden'])
+MERGE_HIDDEN = tuple(_m['merge_hidden'])
+DROPOUT = float(_m['dropout'])
+NUM_CLASSES = int(_m['num_classes'])
+BACKBONE = str(_m.get('backbone', 'rnn'))
+RNN_TYPE = str(_m.get('rnn_type', 'gru'))
+RNN_HIDDEN = int(_m.get('rnn_hidden', 128))
+RNN_LAYERS = int(_m.get('rnn_layers', 2))
+RNN_BIDIRECTIONAL = bool(_m.get('rnn_bidirectional', True))
+
+_d = _CFG['data']
+GROUP_NAMES = list(_d['group_names'])
+GROUP_INDICES = [list(gi) for gi in _d['group_indices']]
 
 _ACTIVATIONS = {
     'relu':        nn.ReLU,
@@ -159,11 +178,11 @@ class MultiBranchMLP(nn.Module):
                  normalization='batch',
                  group_indices=None,
                  num_classes=NUM_CLASSES,
-                 backbone='rnn',
-                 rnn_type='gru',
-                 rnn_hidden=128,
-                 rnn_layers=2,
-                 rnn_bidirectional=True):
+                 backbone=BACKBONE,
+                 rnn_type=RNN_TYPE,
+                 rnn_hidden=RNN_HIDDEN,
+                 rnn_layers=RNN_LAYERS,
+                 rnn_bidirectional=RNN_BIDIRECTIONAL):
         super().__init__()
         self.window_size = window_size
         self.num_classes = num_classes

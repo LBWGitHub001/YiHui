@@ -42,11 +42,14 @@ from torch.utils.data import DataLoader
 
 from dataset import (KnockDataset, interval_vote, compute_global_stats,
                      get_all_ids)
-from config import GROUP_NAMES, GROUP_INDICES
 from model import MultiBranchMLP, _ACTIVATIONS, _NORMALIZATIONS, multi_task_loss
 from loss import ce_loss
 
 CFG_PATH = Path(__file__).parent / 'config.yaml'
+
+_CFG = yaml.safe_load(open(Path(os.environ.get('YH_CONFIG_PATH', CFG_PATH))))
+GROUP_NAMES = list(_CFG['data']['group_names'])
+GROUP_INDICES = [list(gi) for gi in _CFG['data']['group_indices']]
 
 # ============================================================
 # 结构搜索空间

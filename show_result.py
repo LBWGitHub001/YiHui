@@ -4,8 +4,9 @@
 import argparse
 import os
 import sys
+import yaml
+from pathlib import Path
 
-# 在导入 config 之前解析 --config 参数
 _parser = argparse.ArgumentParser(add_help=False)
 _parser.add_argument('--config', type=str, default=None,
                      help='指定 YAML 配置文件路径 (默认: config.yaml)')
@@ -13,22 +14,45 @@ _args, _ = _parser.parse_known_args()
 if _args.config is not None:
     os.environ['YH_CONFIG_PATH'] = _args.config
 
+_CFG = yaml.safe_load(open(Path(os.environ.get('YH_CONFIG_PATH',
+                         Path(__file__).parent / 'config.yaml'))))
+
+_p = _CFG['paths']
+DATA_DIR = str(_p['data_dir'])
+DATA_SUBDIR = str(_p['data_subdir'])
+LABEL_SUBDIR = str(_p['label_subdir'])
+DATA_FILE_PATTERN = str(_p['data_file_pattern'])
+LABEL_FILE_PATTERN = str(_p['label_file_pattern'])
+MODEL_PATH = str(_p['model_path'])
+RESULT_DIR = Path(_p['result_dir'])
+
+_c = _CFG['csv']
+CSV_DELIMITER = str(_c['delimiter'])
+CSV_SKIPROWS = int(_c['skiprows'])
+
+_w = _CFG['window']
+WINDOW_SIZE = int(_w['size'])
+STRIDE = int(_w['stride'])
+
+_d = _CFG['data']
+GROUP_NAMES = list(_d['group_names'])
+GROUP_INDICES = [list(gi) for gi in _d['group_indices']]
+
+_i = _CFG['inference']
+INFERENCE_BATCH_SIZE = int(_i['batch_size'])
+
+_t = _CFG['training']
+NUM_WORKERS = int(_t['num_workers'])
+
 import numpy as np
 import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 import matplotlib.patches as mpatches
-from pathlib import Path
 
 import torch
 from torch.utils.data import DataLoader
 
-from config import (DATA_DIR, DATA_SUBDIR, LABEL_SUBDIR,
-                    DATA_FILE_PATTERN, LABEL_FILE_PATTERN,
-                    CSV_DELIMITER, CSV_SKIPROWS,
-                    WINDOW_SIZE, STRIDE, MODEL_PATH, RESULT_DIR,
-                    INFERENCE_BATCH_SIZE, NUM_WORKERS,
-                    GROUP_NAMES, GROUP_INDICES)
 from model import MultiBranchMLP
 from dataset import (KnockDataset, interval_vote, compute_global_stats,
                      get_all_ids)

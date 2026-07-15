@@ -1,11 +1,13 @@
 import argparse
 import os
 import sys
+import random
+import yaml
+from pathlib import Path
 
-# 在导入 config 之前解析 --config 参数，设置环境变量
 _parser = argparse.ArgumentParser(
     description='敲击检测模型训练',
-    add_help=False,  # 延迟到 main 再显示完整帮助
+    add_help=False,
 )
 _parser.add_argument('--config', type=str, default=None,
                      help='指定 YAML 配置文件路径 (默认: config.yaml)')
@@ -13,20 +15,61 @@ _args, _ = _parser.parse_known_args()
 if _args.config is not None:
     os.environ['YH_CONFIG_PATH'] = _args.config
 
-import random
+_CFG = yaml.safe_load(open(Path(os.environ.get('YH_CONFIG_PATH',
+                         Path(__file__).parent / 'config.yaml'))))
+
+_p = _CFG['paths']
+DATA_DIR = str(_p['data_dir'])
+DATA_SUBDIR = str(_p['data_subdir'])
+LABEL_SUBDIR = str(_p['label_subdir'])
+DATA_FILE_PATTERN = str(_p['data_file_pattern'])
+LABEL_FILE_PATTERN = str(_p['label_file_pattern'])
+MODEL_PATH = str(_p['model_path'])
+
+_c = _CFG['csv']
+CSV_DELIMITER = str(_c['delimiter'])
+CSV_SKIPROWS = int(_c['skiprows'])
+
+_w = _CFG['window']
+WINDOW_SIZE = int(_w['size'])
+STRIDE = int(_w['stride'])
+
+_m = _CFG['model']
+BRANCH_HIDDEN = tuple(_m['branch_hidden'])
+MERGE_HIDDEN = tuple(_m['merge_hidden'])
+DROPOUT = float(_m['dropout'])
+NUM_CLASSES = int(_m['num_classes'])
+BACKBONE = str(_m.get('backbone', 'rnn'))
+RNN_TYPE = str(_m.get('rnn_type', 'gru'))
+RNN_HIDDEN = int(_m.get('rnn_hidden', 128))
+RNN_LAYERS = int(_m.get('rnn_layers', 2))
+RNN_BIDIRECTIONAL = bool(_m.get('rnn_bidirectional', True))
+
+_d = _CFG['data']
+GROUP_NAMES = list(_d['group_names'])
+GROUP_INDICES = [list(gi) for gi in _d['group_indices']]
+
+_t = _CFG['training']
+SEED = int(_t['seed'])
+TRAIN_RATIO = float(_t['train_ratio'])
+VAL_RATIO = float(_t['val_ratio'])
+BATCH_SIZE = int(_t['batch_size'])
+NUM_WORKERS = int(_t['num_workers'])
+EPOCHS = int(_t['epochs'])
+LEARNING_RATE = float(_t['learning_rate'])
+WEIGHT_DECAY = float(_t['weight_decay'])
+EARLY_STOP_PATIENCE = int(_t['early_stop_patience'])
+SCHEDULER_FACTOR = float(_t['scheduler_factor'])
+SCHEDULER_PATIENCE = int(_t['scheduler_patience'])
+
+_i = _CFG['inference']
+INFERENCE_BATCH_SIZE = int(_i['batch_size'])
+
 import numpy as np
 import torch
 import torch.nn.functional as F
 from torch.utils.data import DataLoader
 
-from config import (DATA_DIR, DATA_SUBDIR, WINDOW_SIZE, STRIDE,
-                    BATCH_SIZE, EPOCHS, LEARNING_RATE, WEIGHT_DECAY,
-                    SEED, TRAIN_RATIO, VAL_RATIO,
-                    EARLY_STOP_PATIENCE, SCHEDULER_FACTOR, SCHEDULER_PATIENCE,
-                    NUM_WORKERS, MODEL_PATH,
-                    BRANCH_HIDDEN, MERGE_HIDDEN, DROPOUT, NUM_CLASSES,
-                    BACKBONE, RNN_TYPE, RNN_HIDDEN, RNN_LAYERS, RNN_BIDIRECTIONAL,
-                    GROUP_NAMES, GROUP_INDICES)
 from model import MultiBranchMLP, multi_task_loss
 from dataset import KnockDataset, interval_vote, compute_global_stats, get_all_ids
 from loss import ce_loss

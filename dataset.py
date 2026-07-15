@@ -1,19 +1,36 @@
 import os
+import yaml
+from pathlib import Path
+
 import numpy as np
 import torch
 from torch.utils.data import Dataset
 
-from config import (DATA_DIR, DATA_SUBDIR, LABEL_SUBDIR,
-                    DATA_FILE_PATTERN, LABEL_FILE_PATTERN,
-                    CSV_DELIMITER, CSV_SKIPROWS,
-                    WINDOW_SIZE, STRIDE,
-                    GROUP_NAMES, GROUP_INDICES, NUM_GROUPS)
+_CFG = yaml.safe_load(open(Path(os.environ.get('YH_CONFIG_PATH',
+                         Path(__file__).parent / 'config.yaml'))))
 
-# 特征分组 — 由 config.yaml data.group_indices 定义
+_p = _CFG['paths']
+DATA_DIR = str(_p['data_dir'])
+DATA_SUBDIR = str(_p['data_subdir'])
+LABEL_SUBDIR = str(_p['label_subdir'])
+DATA_FILE_PATTERN = str(_p['data_file_pattern'])
+LABEL_FILE_PATTERN = str(_p['label_file_pattern'])
+
+_c = _CFG['csv']
+CSV_DELIMITER = str(_c['delimiter'])
+CSV_SKIPROWS = int(_c['skiprows'])
+
+_d = _CFG['data']
+GROUP_NAMES = list(_d['group_names'])
+GROUP_INDICES = [list(gi) for gi in _d['group_indices']]
+NUM_GROUPS = len(GROUP_INDICES)
+
+_w = _CFG['window']
+WINDOW_SIZE = int(_w['size'])
+STRIDE = int(_w['stride'])
 
 
 def compute_global_stats(data_dir=DATA_DIR, file_ids=None):
-    """计算每组特征各自的全局均值/标准差 (4组 × 3特征)"""
     if file_ids is None:
         file_ids = get_all_ids(data_dir)
     collectors = [[] for _ in range(NUM_GROUPS)]
@@ -58,9 +75,8 @@ class KnockDataset(Dataset):
 
             data = np.loadtxt(csv_path, delimiter=CSV_DELIMITER,
                               skiprows=CSV_SKIPROWS)
-            values = data.astype(np.float32)  # 去掉序号列
+            values = data.astype(np.float32)
 
-            # 分组归一化: 4组各自用各自的 mean/std
             for g in range(NUM_GROUPS):
                 g_cols = GROUP_INDICES[g]
                 g_mean = (global_means[g] if global_means is not None
@@ -100,12 +116,11 @@ class KnockDataset(Dataset):
 
     @property
     def total_features(self):
-        return sum(len(gi) for gi in GROUP_INDICES)  # 12
+        return sum(len(gi) for gi in GROUP_INDICES)
 
 
 def interval_vote(predictions, file_ids, data_dir=DATA_DIR,
                   window_size=WINDOW_SIZE, stride=STRIDE):
-    """区间投票: 逐窗口逐点预测聚合后, 在每个标注区间上投票"""
     results = {}
     pred_idx = 0
 
@@ -130,7 +145,6 @@ def interval_vote(predictions, file_ids, data_dir=DATA_DIR,
             file_preds = file_preds.numpy()
         pred_idx += num_windows
 
-        acc = np.zeros(n, dtype=np.float64)
         cnt = np.zeros(n, dtype=np.float64)
         num_classes = file_preds.shape[-1]
         point_probs_all = np.zeros((n, num_classes), dtype=np.float64)
