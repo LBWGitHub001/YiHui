@@ -228,8 +228,11 @@ class MultiBranchMLP(nn.Module):
         return self.head_knock(feats), self.head_vibration(feats)
 
     def forward_stateful(self, x, h0=None):
-        feats, h = self.feature_extractor.forward_stateful(x, h0)
-        return self.head_knock(feats), self.head_vibration(feats), h
+        if hasattr(self.feature_extractor, 'forward_stateful'):
+            feats, h = self.feature_extractor.forward_stateful(x, h0)
+            return self.head_knock(feats), self.head_vibration(feats), h
+        logits_1, logits_2 = self.forward_heads(x)
+        return logits_1, logits_2, h0
 
     def forward(self, x):
         logits_1, logits_2 = self.forward_heads(x)
