@@ -38,7 +38,7 @@ def _build_mlp(input_dim, hidden_dims, dropout=0.3,
                activation='relu', normalization='batch'):
     """
     构建可配置 MLP:
-      hidden_dims[-1] 是输出维度, hidden_dims[:-1] 是隐藏层维度.
+      hidden_dims 是全部层的维度列表，最后一维是输出维度。
       每层: Linear → Norm → Activation → Dropout
       最后一层仅 Linear.
     """
@@ -55,19 +55,82 @@ def _build_mlp(input_dim, hidden_dims, dropout=0.3,
     return nn.Sequential(*layers)
 
 
+class FeatureExtractor(nn.Module):
+    """
+    多分支特征提取器 — 每个物理模态独立 MLP 提取特征。
+
+    输入 (B, ws*N) 或 (B, ws, N) → 各分支展平 → 独立 MLP → concat 输出
+
+    分支分组由 group_indices 定义，每组对应一种传感器模态
+    (加速度幅值 / 速度幅值 / 脉冲系数 / 速度RMS 等)。
+    """
+    def __init__(self, window_size, group_indices,
+                 branch_hidden=(64, 48), dropout=0.3,
+                 activation='relu', normalization='batch'):
+        super().__init__()
+        self.window_size = window_size
+        self.group_indices = group_indices
+        self.num_groups = len(group_indices)
+        self.branch_output_dim = branch_hidden[-1]
+
+        self.branches = nn.ModuleList()
+        for gi in group_indices:
+            input_dim = window_size * len(gi)
+            self.branches.append(
+                _build_mlp(input_dim, list(branch_hidden),
+                           dropout, activation, normalization)
+            )
+
+    def forward(self, x):
+        B = x.size(0)
+        if x.dim() == 2:
+            x = x.view(B, self.window_size, -1)
+
+        branch_outs = []
+        for i, branch in enumerate(self.branches):
+            gi = self.group_indices[i]
+            g = x[:, :, gi]
+            g_flat = g.reshape(B, -1)
+            branch_outs.append(branch(g_flat))
+
+        return torch.cat(branch_outs, dim=-1)
+
+    @property
+    def output_dim(self):
+        return self.num_groups * self.branch_output_dim
+
+
+class DetectionHead(nn.Module):
+    """
+    检测头 — MLP 将特征映射到逐时间步分类 logits。
+
+    输入 (B, feature_dim) → MLP → 输出 (B, window_size, num_classes)
+    """
+    def __init__(self, input_dim, window_size, merge_hidden=(128, 64),
+                 num_classes=2, dropout=0.3, activation='relu',
+                 normalization='batch'):
+        super().__init__()
+        self.window_size = window_size
+        self.num_classes = num_classes
+
+        dims = list(merge_hidden) + [window_size * num_classes]
+        self.mlp = _build_mlp(input_dim, dims, dropout, activation, normalization)
+
+    def forward(self, x):
+        out = self.mlp(x)
+        return out.view(x.size(0), self.window_size, self.num_classes)
+
+
 class MultiBranchMLP(nn.Module):
     """
-    多分支 MLP 架构:
+    完整敲击检测模型: FeatureExtractor + DetectionHead
 
       输入 (B, ws*12)
-        ├── 分支1 ── 加速度幅值 (X/Y/Z) ── MLP ── feat1
-        ├── 分支2 ── 速度幅值   (X/Y/Z) ── MLP ── feat2
-        ├── 分支3 ── 脉冲系数   (X/Y/Z) ── MLP ── feat3
-        └── 分支4 ── 速度RMS    (X/Y/Z) ── MLP ── feat4
-                                          concat
-                                       融合 MLP ── 输出 (B, ws, 2)
+        ├── FeatureExtractor: 多分支 MLP 提取各模态特征
+        └── DetectionHead:    MLP 融合 → 逐点 2 分类 logits
+                               输出 (B, ws, num_classes)
 
-    分支数量、分组方式、各分支的层数和维度均可配置。
+    分支数量、分组方式、层数和维度均可配置。
     """
     def __init__(self, window_size,
                  branch_hidden=BRANCH_HIDDEN,
@@ -75,45 +138,31 @@ class MultiBranchMLP(nn.Module):
                  dropout=DROPOUT,
                  activation='relu',
                  normalization='batch',
-                 group_indices=None):
+                 group_indices=None,
+                 num_classes=NUM_CLASSES):
         super().__init__()
         self.window_size = window_size
+        self.num_classes = num_classes
 
-        self.group_indices = (group_indices if group_indices is not None
-                              else GROUP_INDICES)
-        self.num_groups = len(self.group_indices)
-        self.branch_output_dim = branch_hidden[-1]
+        gi = group_indices if group_indices is not None else GROUP_INDICES
 
-        self.branches = nn.ModuleList()
-        for gi in self.group_indices:
-            branch_input_dim = window_size * len(gi)
-            self.branches.append(
-                _build_mlp(branch_input_dim,
-                           list(branch_hidden) + [self.branch_output_dim],
-                           dropout, activation, normalization)
-            )
+        self.feature_extractor = FeatureExtractor(
+            window_size=window_size, group_indices=gi,
+            branch_hidden=branch_hidden, dropout=dropout,
+            activation=activation, normalization=normalization,
+        )
 
-        merge_input_dim = self.num_groups * self.branch_output_dim
-        merge_dims = list(merge_hidden) + [window_size * NUM_CLASSES]
-        self.merger = _build_mlp(merge_input_dim, merge_dims,
-                                 dropout, activation, normalization)
+        self.detection_head = DetectionHead(
+            input_dim=self.feature_extractor.output_dim,
+            window_size=window_size, merge_hidden=merge_hidden,
+            num_classes=num_classes, dropout=dropout,
+            activation=activation, normalization=normalization,
+        )
 
         self.register_buffer('group_cols_0',
-                             torch.tensor(self.group_indices[0], dtype=torch.long),
+                             torch.tensor(gi[0], dtype=torch.long),
                              persistent=False)
 
     def forward(self, x):
-        batch_size = x.size(0)
-        x_2d = x.view(batch_size, self.window_size, -1)
-
-        branch_outs = []
-        for i, branch in enumerate(self.branches):
-            gi = torch.tensor(self.group_indices[i], dtype=torch.long,
-                              device=x.device)
-            g = x_2d.index_select(-1, gi)
-            g_flat = g.reshape(batch_size, -1)
-            branch_outs.append(branch(g_flat))
-
-        merged = torch.cat(branch_outs, dim=-1)
-        out = self.merger(merged)
-        return out.view(batch_size, self.window_size, NUM_CLASSES)
+        feats = self.feature_extractor(x)
+        return self.detection_head(feats)
