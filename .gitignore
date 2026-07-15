@@ -8,3 +8,8 @@ tune_results/
 arch_results/
 *.png
 annotator_config.json
+2026-07-15/
+dataset/
+cleaned_data/
+new_data/
+summary.md
