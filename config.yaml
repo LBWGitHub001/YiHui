@@ -9,6 +9,17 @@ paths:
 csv:
   delimiter: ','
   skiprows: 1
+data:
+  group_names:
+  - accel_amp
+  - vel_amp
+  - pulse_coeff
+  - vel_rms
+  group_indices:
+  - [0, 1]
+  - [2, 3, 4]
+  - [5, 7, 9]
+  - [6, 8, 10]
 window:
   size: 32
   stride: 1
@@ -32,7 +43,7 @@ training:
   val_ratio: 0.15
   batch_size: 128
   num_workers: 0
-  epochs: 80
+  epochs: 40
   learning_rate: 0.0014856360614407607
   weight_decay: 0.0005090939660799943
   early_stop_patience: 8

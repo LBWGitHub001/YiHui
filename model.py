@@ -2,8 +2,8 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from dataset import GROUP_INDICES
-from config import BRANCH_HIDDEN, MERGE_HIDDEN, DROPOUT, NUM_CLASSES
+from config import (BRANCH_HIDDEN, MERGE_HIDDEN, DROPOUT, NUM_CLASSES,
+                    GROUP_NAMES, GROUP_INDICES)
 
 _ACTIVATIONS = {
     'relu':        nn.ReLU,

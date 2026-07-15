@@ -37,6 +37,14 @@ CSV_DELIMITER = str(_c['delimiter'])
 CSV_SKIPROWS = int(_c['skiprows'])
 
 # ============================================================
+# 数据分组参数
+# ============================================================
+_d = _CFG['data']
+GROUP_NAMES = list(_d['group_names'])
+GROUP_INDICES = [list(gi) for gi in _d['group_indices']]
+NUM_GROUPS = len(GROUP_INDICES)
+
+# ============================================================
 # 滑窗参数
 # ============================================================
 _w = _CFG['window']

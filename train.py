@@ -25,7 +25,8 @@ from config import (DATA_DIR, DATA_SUBDIR, WINDOW_SIZE, STRIDE,
                     EARLY_STOP_PATIENCE, SCHEDULER_FACTOR, SCHEDULER_PATIENCE,
                     NUM_WORKERS, MODEL_PATH,
                     BRANCH_HIDDEN, MERGE_HIDDEN, DROPOUT, NUM_CLASSES,
-                    BACKBONE, RNN_TYPE, RNN_HIDDEN, RNN_LAYERS, RNN_BIDIRECTIONAL)
+                    BACKBONE, RNN_TYPE, RNN_HIDDEN, RNN_LAYERS, RNN_BIDIRECTIONAL,
+                    GROUP_NAMES, GROUP_INDICES)
 from model import MultiBranchMLP, multi_task_loss
 from dataset import KnockDataset, interval_vote, compute_global_stats, get_all_ids
 from loss import ce_loss
@@ -102,7 +103,6 @@ def main():
     print(f'{"="*60}')
     print(f'  Backbone:       {BACKBONE.upper()}')
     print(f'  Window size:    {WINDOW_SIZE}')
-    from dataset import GROUP_INDICES
     print(f'  Input features: {sum(len(gi) for gi in GROUP_INDICES)}')
     if BACKBONE == 'rnn':
         print(f'  RNN type:       {RNN_TYPE.upper()}')

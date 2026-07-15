@@ -27,10 +27,11 @@ from config import (DATA_DIR, DATA_SUBDIR, LABEL_SUBDIR,
                     DATA_FILE_PATTERN, LABEL_FILE_PATTERN,
                     CSV_DELIMITER, CSV_SKIPROWS,
                     WINDOW_SIZE, STRIDE, MODEL_PATH, RESULT_DIR,
-                    INFERENCE_BATCH_SIZE, NUM_WORKERS)
+                    INFERENCE_BATCH_SIZE, NUM_WORKERS,
+                    GROUP_NAMES, GROUP_INDICES)
 from model import MultiBranchMLP
 from dataset import (KnockDataset, interval_vote, compute_global_stats,
-                     get_all_ids, GROUP_INDICES)
+                     get_all_ids)
 from train import split_ids
 
 # 中文字体
@@ -115,19 +116,21 @@ def plot_single_file(fid, model, device, save_dir, g_means, g_stds):
                              gridspec_kw={'height_ratios': [1.2, 1.2, 1]})
     x = np.arange(n_points)
     colors_xyz = ['#38bdf8', '#f472b6', '#34d399']
+    axis_label_map = {3: ['X', 'Y', 'Z'], 2: ['X', 'Z']}
 
     feature_panels = [
-        ([0, 1],       'Acceleration Amplitude', 'Accel Amp (g)',        (0, 0), ['X', 'Z']),
-        ([2, 3, 4],    'Velocity Amplitude',     'Vel Amp (mm/s)',       (0, 1), ['X', 'Y', 'Z']),
-        ([5, 7, 9],    'Pulse Coefficient',      'Pulse Coeff',          (1, 0), ['X', 'Y', 'Z']),
-        ([6, 8, 10],   'Velocity RMS',           'Vel RMS (mm/s)',       (1, 1), ['X', 'Y', 'Z']),
+        (GROUP_INDICES[0], 'Acceleration Amplitude', 'Accel Amp (g)',    (0, 0)),
+        (GROUP_INDICES[1], 'Velocity Amplitude',     'Vel Amp (mm/s)',   (0, 1)),
+        (GROUP_INDICES[2], 'Pulse Coefficient',      'Pulse Coeff',      (1, 0)),
+        (GROUP_INDICES[3], 'Velocity RMS',           'Vel RMS (mm/s)',   (1, 1)),
     ]
 
-    for cols, title, ylabel, (row, col), axis_labels in feature_panels:
+    for cols, title, ylabel, (row, col) in feature_panels:
         ax = axes[row, col]
+        axis_labels = axis_label_map.get(len(cols), ['X', 'Y', 'Z'])
         for ci, cidx in enumerate(cols):
             clr = colors_xyz[ci % len(colors_xyz)]
-            lbl = axis_labels[ci]
+            lbl = axis_labels[ci % len(axis_labels)]
             ax.plot(x, values[:, cidx], color=clr, linewidth=0.7, alpha=0.9,
                     label=f'{lbl}')
         # 标注敲击区域

@@ -41,7 +41,8 @@ import yaml
 from torch.utils.data import DataLoader
 
 from dataset import (KnockDataset, interval_vote, compute_global_stats,
-                     get_all_ids, GROUP_INDICES)
+                     get_all_ids)
+from config import GROUP_NAMES, GROUP_INDICES
 from model import MultiBranchMLP, _ACTIVATIONS, _NORMALIZATIONS, multi_task_loss
 from loss import ce_loss
 
