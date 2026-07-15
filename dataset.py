@@ -6,7 +6,7 @@ from torch.utils.data import Dataset
 from config import (DATA_DIR, DATA_SUBDIR, LABEL_SUBDIR,
                     DATA_FILE_PATTERN, LABEL_FILE_PATTERN,
                     CSV_DELIMITER, CSV_SKIPROWS,
-                    WINDOW_SIZE, STRIDE, VOTE_THRESHOLD)
+                    WINDOW_SIZE, STRIDE)
 
 # 11列特征(去掉序号后)分为4组, 每组2~3个轴
 # [0,1] 加速度幅值(X,Z), [2:5] 速度幅值(X/Y/Z),
@@ -26,7 +26,7 @@ def compute_global_stats(data_dir=DATA_DIR, file_ids=None):
                                 DATA_FILE_PATTERN.format(fid=fid))
         data = np.loadtxt(csv_path, delimiter=CSV_DELIMITER,
                           skiprows=CSV_SKIPROWS)
-        values = data[:, 1:].astype(np.float32)
+        values = data.astype(np.float32)
         for g in range(NUM_GROUPS):
             collectors[g].append(values[:, GROUP_INDICES[g]])
 
@@ -62,7 +62,7 @@ class KnockDataset(Dataset):
 
             data = np.loadtxt(csv_path, delimiter=CSV_DELIMITER,
                               skiprows=CSV_SKIPROWS)
-            values = data[:, 1:].astype(np.float32)  # 去掉序号列
+            values = data.astype(np.float32)  # 去掉序号列
 
             # 分组归一化: 4组各自用各自的 mean/std
             for g in range(NUM_GROUPS):
@@ -136,24 +136,30 @@ def interval_vote(predictions, file_ids, data_dir=DATA_DIR,
 
         acc = np.zeros(n, dtype=np.float64)
         cnt = np.zeros(n, dtype=np.float64)
+        num_classes = file_preds.shape[-1]
+        point_probs_all = np.zeros((n, num_classes), dtype=np.float64)
         for i in range(num_windows):
             s = i * stride
             e = min(s + window_size, n)
             length = e - s
-            probs = 1.0 / (1.0 + np.exp(-file_preds[i, :length, 1]))
-            acc[s:e] += probs
+            logits = file_preds[i, :length]
+            exps = np.exp(logits - logits.max(axis=-1, keepdims=True))
+            probs = exps / exps.sum(axis=-1, keepdims=True)
             cnt[s:e] += 1
+            point_probs_all[s:e] += probs
 
-        point_probs = acc / np.maximum(cnt, 1)
+        for t in range(num_classes):
+            point_probs_all[:, t] /= np.maximum(cnt, 1)
 
         file_results = []
         for start, end, status in seg_labels:
             s, e = start - 1, end
             if e > s:
-                voted = point_probs[s:e].mean() >= VOTE_THRESHOLD
+                avg_probs = point_probs_all[s:e].mean(axis=0)
+                voted = int(np.argmax(avg_probs))
             else:
-                voted = False
-            file_results.append((start, end, int(status), int(voted)))
+                voted = 0
+            file_results.append((start, end, int(status), voted))
 
         results[fid] = file_results
 

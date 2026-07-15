@@ -51,7 +51,7 @@ def plot_single_file(fid, model, device, save_dir, g_means, g_stds):
     csv_path = os.path.join(DATA_DIR, DATA_SUBDIR,
                             DATA_FILE_PATTERN.format(fid=fid))
     raw = np.loadtxt(csv_path, delimiter=CSV_DELIMITER, skiprows=CSV_SKIPROWS)
-    values = raw[:, 1:].astype(np.float32)  # (N, 12)
+    values = raw.astype(np.float32)  # (N, features)
     n_points = len(values)
 
     label_path = os.path.join(DATA_DIR, LABEL_SUBDIR,

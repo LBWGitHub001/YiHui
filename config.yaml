@@ -20,7 +20,7 @@ model:
   - 128
   - 64
   dropout: 0.13392644288929365
-  num_classes: 2
+  num_classes: 3
 training:
   seed: 42
   train_ratio: 0.7
