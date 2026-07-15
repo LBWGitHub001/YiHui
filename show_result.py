@@ -83,7 +83,8 @@ def plot_single_file(fid, model, device, save_dir, g_means, g_stds):
     all_probs = np.concatenate(all_probs, axis=0)
     all_logits_raw = np.concatenate(all_logits_list, axis=0)
 
-    point_prob = np.zeros((n_points, 2), dtype=np.float64)
+    num_classes = all_probs.shape[-1]
+    point_prob = np.zeros((n_points, num_classes), dtype=np.float64)
     point_cnt = np.zeros(n_points, dtype=np.float64)
     num_windows = all_probs.shape[0]
     for i in range(num_windows):
@@ -102,7 +103,8 @@ def plot_single_file(fid, model, device, save_dir, g_means, g_stds):
     intervals = vote_results.get(fid, [])
 
     # ---- 绘图 ----
-    # 3 行 × 2 列: 4 组输入特征 + 2 个预测面板
+    # predict panel shows probability of non-normal classes
+    point_prob_anomaly = 1.0 - point_prob[:, 0] if num_classes > 2 else point_prob[:, 1]
     fig, axes = plt.subplots(3, 2, figsize=(20, 16),
                              gridspec_kw={'height_ratios': [1.2, 1.2, 1]})
     x = np.arange(n_points)
@@ -139,9 +141,9 @@ def plot_single_file(fid, model, device, save_dir, g_means, g_stds):
 
     # ---- 预测概率 + 错误 ----
     ax_prob = axes[2, 0]
-    ax_prob.fill_between(x, 0, point_prob[:, 1], alpha=0.35, color='#fbbf24',
-                         label='P(knock=1)')
-    ax_prob.plot(x, point_prob[:, 1], color='#f59e0b', linewidth=0.8)
+    ax_prob.fill_between(x, 0, point_prob_anomaly, alpha=0.35, color='#fbbf24',
+                         label='P(knock)')
+    ax_prob.plot(x, point_prob_anomaly, color='#f59e0b', linewidth=0.8)
     ax_prob.set_ylabel('Prob(knock)', fontsize=10)
     ax_prob.set_ylim(-0.05, 1.05)
     ax_prob.legend(loc='upper right', fontsize=7)
