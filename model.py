@@ -166,7 +166,7 @@ class MultiBranchMLP(nn.Module):
         return probs / probs.sum(dim=-1, keepdims=True)
 
     def forward_logits(self, x):
-        return torch.log(self.forward(x))
+        return torch.softmax(self.forward(x),dim=-1)
 
 
 def multi_task_loss(logits_1, logits_2, targets):

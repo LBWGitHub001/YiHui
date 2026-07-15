@@ -10,8 +10,8 @@ csv:
   delimiter: ','
   skiprows: 1
 window:
-  size: 16
-  stride: 5
+  size: 32
+  stride: 1
 model:
   branch_hidden:
   - 64
