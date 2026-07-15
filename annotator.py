@@ -548,6 +548,12 @@ class Annotator(QMainWindow):
         btn_del.clicked.connect(self._delete_selected_label)
         btn_row.addWidget(btn_del)
 
+        btn_fill = QPushButton("正常补全")
+        btn_fill.setToolTip("将未被标注的区域自动填充为「正常(0)」")
+        btn_fill.setStyleSheet("background:#0d1f0d;border:1px solid #1a3a1a;color:#4ade80;padding:5px 12px;border-radius:4px;font-size:11px")
+        btn_fill.clicked.connect(self._complete_normal)
+        btn_row.addWidget(btn_fill)
+
         btn_clear = QPushButton("清空全部")
         btn_clear.setStyleSheet("background:#1a1a1a;border:1px solid #3a3a3a;color:#bbbbbb;padding:5px 12px;border-radius:4px;font-size:11px")
         btn_clear.clicked.connect(self._clear_all_labels)
@@ -1094,6 +1100,51 @@ class Annotator(QMainWindow):
             self._update_label_table()
             self._update_plot()
             self._auto_save()
+
+    def _complete_normal(self):
+        if self.dataframe is None:
+            return
+        n_rows = len(self.dataframe)
+        if not self.labels:
+            self.labels.append((1, n_rows, 0))
+            self.selected_label_idx = 0
+            self._update_label_table()
+            self._update_plot()
+            self._auto_save()
+            self.mark_info.setText("无已标注区间，整段填充为正常 · 已自动保存")
+            self.mark_info.setStyleSheet("color:#4ade80;font-size:11px;padding:2px 4px;background:#0d0d0d;border-radius:4px")
+            return
+
+        sorted_labels = sorted(self.labels, key=lambda x: x[0])
+        gaps = []
+        last_end = 0
+
+        for start, end, _ in sorted_labels:
+            if start > last_end + 1:
+                gaps.append((last_end + 1, start - 1, 0))
+            last_end = max(last_end, end)
+
+        if last_end < n_rows:
+            gaps.append((last_end + 1, n_rows, 0))
+
+        if not gaps:
+            QMessageBox.information(self, "提示", "所有区域已被标注，无需补全")
+            return
+
+        reply = QMessageBox.question(self, "确认正常补全",
+            f"将 {len(gaps)} 个未被标注的区域填充为「正常(0)」？",
+            QMessageBox.Yes | QMessageBox.No)
+        if reply != QMessageBox.Yes:
+            return
+
+        self.labels.extend(gaps)
+        self.labels.sort(key=lambda x: x[0])
+        self.selected_label_idx = -1
+        self._update_label_table()
+        self._update_plot()
+        self._auto_save()
+        self.mark_info.setText(f"已补全 {len(gaps)} 个正常区间 · 已自动保存")
+        self.mark_info.setStyleSheet("color:#4ade80;font-size:11px;padding:2px 4px;background:#0d0d0d;border-radius:4px")
 
     def _cancel_marking(self):
         self.marking = False
