@@ -923,18 +923,24 @@ class Annotator(QMainWindow):
 
         hit_idx, hit_part = self._hit_test_label(xdata)
         if hit_idx >= 0:
+            if self.edit_label_idx >= 0 and self.edit_label_idx != hit_idx:
+                self._finalize_edit()
             self.selected_label_idx = hit_idx
             self.edit_label_idx = hit_idx
             self.edit_anchor = hit_part
+            self.edit_dragged = False
             s, e, t = self.labels[hit_idx]
             self.edit_orig = (s, e, t)
             cfg = self._status_color(t)
             part_text = {'left': '左边界', 'right': '右边界', 'move': '整体平移'}.get(hit_part, '')
-            self.mark_info.setText(f"编辑[{cfg['label']}]: {part_text} — 拖拽调整, 右键改标签, Esc退出")
+            self.mark_info.setText(f"编辑[{cfg['label']}]: {part_text} — 拖拽调整, 单击空白区退出, 右键改标签")
             self.mark_info.setStyleSheet(f"color:{cfg['color']};font-size:11px;padding:2px 4px;background:#0d0d0d;border-radius:4px")
             self._update_label_table()
             self._update_plot()
             return
+
+        if self.edit_label_idx >= 0:
+            self._finalize_edit()
 
         if self.label_status < 0:
             self.mark_info.setText("请先在右侧选择标注模式 (0=正常 1=敲击 2=异常振动)")
@@ -948,6 +954,7 @@ class Annotator(QMainWindow):
         self.edit_label_idx = -1
         self.edit_anchor = None
         self.edit_orig = None
+        self.edit_dragged = False
 
         self._update_plot()
 
@@ -962,6 +969,8 @@ class Annotator(QMainWindow):
             idx = self.edit_label_idx
             start, end, status = self.labels[idx]
             min_w = 2
+
+            self.edit_dragged = True
 
             if self.edit_anchor == 'move':
                 width = self.edit_orig[1] - self.edit_orig[0]
@@ -991,7 +1000,7 @@ class Annotator(QMainWindow):
 
     def _on_canvas_release(self, event):
         if self.edit_label_idx >= 0:
-            if self.edit_orig:
+            if self.edit_dragged and self.edit_orig:
                 _, _, old_status = self.edit_orig
                 new_start, new_end, new_status = self.labels[self.edit_label_idx]
                 if (new_start, new_end, new_status) != self.edit_orig:
@@ -999,10 +1008,9 @@ class Annotator(QMainWindow):
                     self.mark_info.setText(f"已调整[{cfg['label']}]: [{new_start}, {new_end}] · 已自动保存")
                     self.mark_info.setStyleSheet(f"color:{cfg['color']};font-size:11px;padding:2px 4px;background:#0d0d0d;border-radius:4px")
                     self._auto_save()
-            self.edit_label_idx = -1
+                    self.edit_orig = (new_start, new_end, new_status)
             self.edit_anchor = None
-            self.edit_orig = None
-            self._update_plot()
+            self.edit_dragged = False
             return
 
         if not self.marking:
@@ -1060,11 +1068,26 @@ class Annotator(QMainWindow):
         if 0 <= self.selected_label_idx < len(self.labels):
             start, end, _ = self.labels[self.selected_label_idx]
             self.labels[self.selected_label_idx] = (start, end, new_status)
+            if self.edit_label_idx == self.selected_label_idx:
+                self.edit_orig = (start, end, new_status)
             self.mark_info.setText(f"已改为 {self._status_text(new_status)} · 已自动保存")
             self.mark_info.setStyleSheet(f"color:{self._status_color(new_status)['color']};font-size:11px;padding:2px 4px;background:#0d0d0d;border-radius:4px")
             self._update_label_table()
             self._update_plot()
             self._auto_save()
+
+    def _finalize_edit(self):
+        if self.edit_label_idx >= 0 and self.edit_dragged and self.edit_orig:
+            new_start, new_end, new_status = self.labels[self.edit_label_idx]
+            if (new_start, new_end, new_status) != self.edit_orig:
+                self._auto_save()
+        self.edit_label_idx = -1
+        self.edit_anchor = None
+        self.edit_orig = None
+        self.edit_dragged = False
+        self.mark_info.setText("已退出编辑模式")
+        self.mark_info.setStyleSheet("color:#64748b;font-size:11px;padding:2px 4px;background:#0d0d0d;border-radius:4px")
+        self._update_plot()
 
     def _on_scroll(self, event):
         if event.xdata is None or event.inaxes is None:
@@ -1301,7 +1324,8 @@ class Annotator(QMainWindow):
                 self.edit_label_idx = -1
                 self.edit_anchor = None
                 self.edit_orig = None
-                self.mark_info.setText("已退出编辑模式")
+                self.edit_dragged = False
+                self.mark_info.setText("已退出编辑模式 (已还原)")
                 self.mark_info.setStyleSheet("color:#64748b;font-size:11px;padding:2px 4px;background:#0d0d0d;border-radius:4px")
                 self._update_label_table()
                 self._update_plot()
