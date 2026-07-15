@@ -23,7 +23,7 @@ from config import (DATA_DIR, DATA_SUBDIR, WINDOW_SIZE, STRIDE,
                     SEED, TRAIN_RATIO, VAL_RATIO,
                     EARLY_STOP_PATIENCE, SCHEDULER_FACTOR, SCHEDULER_PATIENCE,
                     NUM_WORKERS, MODEL_PATH,
-                    BRANCH_HIDDEN, MERGE_HIDDEN, DROPOUT,
+                    BRANCH_HIDDEN, MERGE_HIDDEN, DROPOUT, NUM_CLASSES,
                     BACKBONE, RNN_TYPE, RNN_HIDDEN, RNN_LAYERS, RNN_BIDIRECTIONAL)
 from model import MultiBranchMLP, multi_task_loss
 from dataset import KnockDataset, interval_vote, compute_global_stats, get_all_ids
@@ -53,8 +53,10 @@ def main():
     torch.manual_seed(SEED)
 
     device = 'cuda' if torch.cuda.is_available() else 'cpu'
-    print(f'Config: {os.environ.get("YH_CONFIG_PATH", "config.yaml")}')
-    print(f'Device: {device}')
+    print(f'{"="*60}')
+    print(f'  Config: {os.environ.get("YH_CONFIG_PATH", "config.yaml")}')
+    print(f'  Device: {device}')
+    print(f'{"="*60}')
 
     all_ids = get_all_ids()
     train_ids, val_ids, test_ids = split_ids(all_ids)
@@ -91,6 +93,32 @@ def main():
                            rnn_hidden=RNN_HIDDEN,
                            rnn_layers=RNN_LAYERS,
                            rnn_bidirectional=RNN_BIDIRECTIONAL).to(device)
+
+    total_params = sum(p.numel() for p in model.parameters())
+    trainable_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
+    print(f'\n{"="*60}')
+    print(f'  Network Architecture')
+    print(f'{"="*60}')
+    print(f'  Backbone:       {BACKBONE.upper()}')
+    print(f'  Window size:    {WINDOW_SIZE}')
+    from dataset import GROUP_INDICES
+    print(f'  Input features: {sum(len(gi) for gi in GROUP_INDICES)}')
+    if BACKBONE == 'rnn':
+        print(f'  RNN type:       {RNN_TYPE.upper()}')
+        print(f'  RNN hidden:     {RNN_HIDDEN}')
+        print(f'  RNN layers:     {RNN_LAYERS}')
+        print(f'  Bidirectional:  {RNN_BIDIRECTIONAL}')
+        print(f'  Feature dim:    {model.feature_extractor.output_dim}')
+    else:
+        print(f'  Branch hidden:  {list(BRANCH_HIDDEN)}')
+        print(f'  Feature dim:    {model.feature_extractor.output_dim}')
+    print(f'  Merge hidden:   {list(MERGE_HIDDEN)}')
+    print(f'  Num classes:    {NUM_CLASSES}')
+    print(f'  Dropout:        {DROPOUT:.4f}')
+    print(f'  Total params:   {total_params:,}')
+    print(f'  Trainable:      {trainable_params:,}')
+    print(f'{"="*60}\n')
+
     optimizer = torch.optim.AdamW(model.parameters(), lr=LEARNING_RATE,
                                   weight_decay=WEIGHT_DECAY)
     scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(
