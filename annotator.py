@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""数据集标注软件 — 打开文件夹读取CSV，可视化曲线"""
+"""数据集标注软件 — 加载CSV可视化曲线，支持交互式区间标注（类似字幕工具）"""
 
 import sys
 import io
@@ -12,10 +12,11 @@ from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QPushButton, QLabel, QFileDialog, QScrollArea, QCheckBox,
     QGroupBox, QLineEdit, QSplitter, QStyleFactory, QFrame,
-    QSizePolicy, QComboBox,
+    QSizePolicy, QComboBox, QTabWidget, QTableWidget, QTableWidgetItem,
+    QHeaderView, QAbstractItemView, QMessageBox, QButtonGroup, QRadioButton,
 )
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QFont
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QFont, QColor, QKeyEvent
 
 import matplotlib
 matplotlib.use('QtAgg')
@@ -27,7 +28,6 @@ import matplotlib as mpl
 
 BASE_DIR = Path(__file__).parent
 
-# ---- 中文字体设置 ----
 _CJK_FONTS = [f for f in fm.findSystemFonts()
               if any(k in f.lower() for k in ['noto sans cjk', 'wenquanyi', 'wqy',
                                                 'simhei', 'simsun', 'source han',
@@ -100,8 +100,6 @@ COLORS = [
     '#c084fc', '#fda4af', '#a3e635', '#cbd5e1', '#fcd34d',
 ]
 
-
-# ---- 样式表 ----
 STYLE = """
 QMainWindow, QWidget {
     background: #000000; color: #cccccc;
@@ -155,12 +153,33 @@ QLineEdit {
     background: #0d0d0d; border: 1px solid #2a2a2a; border-radius: 6px;
     padding: 5px 10px; color: #bbbbbb;
 }
+QTabWidget::pane { border: 1px solid #2a2a2a; border-radius: 8px; background: #000000; }
+QTabWidget::tab-bar { left: 4px; }
+QTabBar::tab {
+    background: #0d0d0d; border: 1px solid #2a2a2a; border-bottom: none;
+    border-radius: 6px 6px 0 0; padding: 6px 16px; color: #888888;
+    margin-right: 2px;
+}
+QTabBar::tab:selected { background: #1a1a1a; color: #38bdf8; font-weight: bold; }
+QTabBar::tab:hover { color: #cccccc; }
+QTableWidget {
+    background: #0d0d0d; border: 1px solid #2a2a2a; border-radius: 6px;
+    gridline-color: #1a1a1a; color: #cccccc; font-size: 12px;
+}
+QTableWidget::item { padding: 4px; }
+QTableWidget::item:selected { background: #1e3a5f; color: #38bdf8; }
+QHeaderView::section {
+    background: #0d0d0d; color: #666666; border: none;
+    border-bottom: 1px solid #2a2a2a; padding: 6px 8px; font-weight: bold;
+}
+QRadioButton { color: #bbbbbb; spacing: 6px; font-size: 12px; }
+QRadioButton::indicator { width: 14px; height: 14px; border: 1px solid #3a3a3a; border-radius: 7px; background: #000000; }
+QRadioButton::indicator:checked { background: #38bdf8; border-color: #38bdf8; }
+QRadioButton::indicator:hover { border-color: #888888; }
 """
 
 
 class LegendItem(QWidget):
-    """图例条目: 颜色方块 + 列名"""
-
     def __init__(self, color, name, parent=None):
         super().__init__(parent)
         lay = QHBoxLayout(self)
@@ -185,10 +204,21 @@ class Annotator(QMainWindow):
         self.resize(1600, 900)
 
         self.data_dir = BASE_DIR / "2026-07-15" / "csv_all"
+        self.label_dir = BASE_DIR / "dataset" / "labels"
         self.current_file = None
         self.dataframe = None
         self.column_checkboxes = {}
         self.selected_columns = set()
+
+        self.labels = []
+        self.label_status = 1
+        self.drag_start = None
+        self.drag_end = None
+        self.marking = False
+        self.temp_vline = None
+        self.temp_span = None
+        self.selected_label_idx = -1
+        self.label_spans = []
 
         self._setup_ui()
         self._apply_theme()
@@ -201,7 +231,6 @@ class Annotator(QMainWindow):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
-        # ====== 顶部工具栏 ======
         toolbar = QWidget()
         toolbar.setFixedHeight(42)
         toolbar.setStyleSheet("background:#0d0d0d;border-bottom:1px solid #2a2a2a")
@@ -249,11 +278,9 @@ class Annotator(QMainWindow):
 
         root.addWidget(toolbar)
 
-        # ====== 主体: 两栏 ======
         splitter = QSplitter(Qt.Horizontal)
         splitter.setHandleWidth(1)
 
-        # ---- 左: 图表区 ----
         chart_container = QWidget()
         chart_layout = QVBoxLayout(chart_container)
         chart_layout.setContentsMargins(4, 4, 4, 4)
@@ -262,6 +289,7 @@ class Annotator(QMainWindow):
         self.figure = Figure(figsize=(10, 6), dpi=100, facecolor='#000000')
         self.canvas = FigureCanvas(self.figure)
         self.canvas.setStyleSheet("background:#000000")
+        self.canvas.setFocusPolicy(Qt.StrongFocus)
         self.toolbar = NavigationToolbar(self.canvas, self)
         self.toolbar.setStyleSheet("background:#0d0d0d;border-bottom:1px solid #2a2a2a")
         chart_layout.addWidget(self.toolbar)
@@ -269,14 +297,37 @@ class Annotator(QMainWindow):
 
         splitter.addWidget(chart_container)
 
-        # ---- 右: 列选择 + 图例 ----
         right = QWidget()
-        right.setFixedWidth(280)
+        right.setFixedWidth(320)
         right_layout = QVBoxLayout(right)
-        right_layout.setContentsMargins(8, 8, 8, 8)
-        right_layout.setSpacing(8)
+        right_layout.setContentsMargins(4, 4, 4, 4)
+        right_layout.setSpacing(0)
 
-        # 列选择滚动区
+        self.tab_widget = QTabWidget()
+        self.tab_widget.currentChanged.connect(self._on_tab_changed)
+
+        col_panel = self._setup_col_panel()
+        label_panel = self._setup_label_panel()
+
+        self.tab_widget.addTab(col_panel, "列选择")
+        self.tab_widget.addTab(label_panel, "区间标注")
+
+        right_layout.addWidget(self.tab_widget)
+        splitter.addWidget(right)
+        splitter.setSizes([1250, 320])
+
+        root.addWidget(splitter, 1)
+
+        self.canvas.mpl_connect('button_press_event', self._on_canvas_press)
+        self.canvas.mpl_connect('motion_notify_event', self._on_canvas_motion)
+        self.canvas.mpl_connect('button_release_event', self._on_canvas_release)
+
+    def _setup_col_panel(self):
+        panel = QWidget()
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(8, 8, 8, 8)
+        layout.setSpacing(8)
+
         self.col_scroll = QScrollArea()
         self.col_scroll.setWidgetResizable(True)
         self.col_scroll.setStyleSheet("QScrollArea{border:1px solid #2a2a2a;border-radius:8px;background:#0d0d0d}")
@@ -285,12 +336,11 @@ class Annotator(QMainWindow):
         self.col_layout.setSpacing(4)
         self.col_layout.setContentsMargins(10, 8, 10, 8)
         self.col_scroll.setWidget(self.col_container)
-        right_layout.addWidget(self.col_scroll, 2)
+        layout.addWidget(self.col_scroll, 2)
 
-        # 图例区
         legend_label = QLabel("当前显示")
         legend_label.setStyleSheet("color:#555555;font-size:11px;font-weight:bold;padding:0 4px")
-        right_layout.addWidget(legend_label)
+        layout.addWidget(legend_label)
         self.legend_scroll = QScrollArea()
         self.legend_scroll.setWidgetResizable(True)
         self.legend_scroll.setStyleSheet("QScrollArea{border:1px solid #2a2a2a;border-radius:8px;background:#0d0d0d}")
@@ -300,12 +350,109 @@ class Annotator(QMainWindow):
         self.legend_layout.setContentsMargins(8, 6, 8, 6)
         self.legend_layout.addStretch()
         self.legend_scroll.setWidget(self.legend_widget)
-        right_layout.addWidget(self.legend_scroll, 1)
+        layout.addWidget(self.legend_scroll, 1)
 
-        splitter.addWidget(right)
-        splitter.setSizes([1300, 280])
+        return panel
 
-        root.addWidget(splitter, 1)
+    def _setup_label_panel(self):
+        panel = QWidget()
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(8, 8, 8, 8)
+        layout.setSpacing(6)
+
+        dir_label = QLabel("标签保存目录")
+        dir_label.setStyleSheet("color:#555555;font-size:11px;font-weight:bold;padding:0 2px")
+        layout.addWidget(dir_label)
+
+        dir_row = QHBoxLayout()
+        self.label_dir_edit = QLineEdit(str(self.label_dir))
+        self.label_dir_edit.setStyleSheet("background:#0d0d0d;border:1px solid #2a2a2a;padding:4px 8px;border-radius:4px;color:#bbbbbb;font-size:11px")
+        dir_row.addWidget(self.label_dir_edit)
+        btn_label_dir = QPushButton("...")
+        btn_label_dir.setMaximumWidth(32)
+        btn_label_dir.setFixedHeight(26)
+        btn_label_dir.setStyleSheet("background:#0d0d0d;border:1px solid #2a2a2a;color:#bbbbbb;border-radius:4px;padding:2px 6px")
+        btn_label_dir.clicked.connect(self._browse_label_dir)
+        dir_row.addWidget(btn_label_dir)
+        layout.addLayout(dir_row)
+
+        mode_label = QLabel("标注模式 (拖拽图表标记区间)")
+        mode_label.setStyleSheet("color:#555555;font-size:11px;font-weight:bold;padding:4px 2px 0")
+        layout.addWidget(mode_label)
+
+        mode_row = QHBoxLayout()
+        self.mode_group = QButtonGroup(self)
+
+        self.radio_anomaly = QRadioButton("异常 (1)")
+        self.radio_anomaly.setChecked(True)
+        self.mode_group.addButton(self.radio_anomaly, 1)
+
+        self.radio_normal = QRadioButton("正常 (0)")
+        self.mode_group.addButton(self.radio_normal, 0)
+
+        self.mode_group.idClicked.connect(self._set_label_mode)
+        mode_row.addWidget(self.radio_anomaly)
+        mode_row.addWidget(self.radio_normal)
+        mode_row.addStretch()
+        layout.addLayout(mode_row)
+
+        self.mark_info = QLabel("就绪 — 按住鼠标左键在图表上拖拽标记区间")
+        self.mark_info.setStyleSheet("color:#38bdf8;font-size:11px;padding:2px 4px;background:#0d0d0d;border-radius:4px")
+        layout.addWidget(self.mark_info)
+
+        table_label = QLabel("已标注区间")
+        table_label.setStyleSheet("color:#555555;font-size:11px;font-weight:bold;padding:6px 2px 0")
+        layout.addWidget(table_label)
+
+        self.label_table = QTableWidget(0, 5)
+        self.label_table.setHorizontalHeaderLabels(["#", "起始", "结束", "状态", "长度"])
+        self.label_table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.label_table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.label_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.label_table.verticalHeader().setVisible(False)
+        self.label_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Fixed)
+        self.label_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
+        self.label_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
+        self.label_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.Fixed)
+        self.label_table.horizontalHeader().setSectionResizeMode(4, QHeaderView.Fixed)
+        self.label_table.setColumnWidth(0, 30)
+        self.label_table.setColumnWidth(3, 50)
+        self.label_table.setColumnWidth(4, 50)
+        self.label_table.itemSelectionChanged.connect(self._on_label_selection_changed)
+        self.label_table.cellDoubleClicked.connect(self._on_label_double_clicked)
+        layout.addWidget(self.label_table)
+
+        self.label_count_label = QLabel("共 0 个区间")
+        self.label_count_label.setStyleSheet("color:#64748b;font-size:11px;padding:0 2px")
+        layout.addWidget(self.label_count_label)
+
+        btn_row = QHBoxLayout()
+        btn_del = QPushButton("删除选中")
+        btn_del.setStyleSheet("background:#3b1f1f;border:1px solid #5a2a2a;color:#ef4444;padding:5px 12px;border-radius:4px;font-size:11px")
+        btn_del.clicked.connect(self._delete_selected_label)
+        btn_row.addWidget(btn_del)
+
+        btn_clear = QPushButton("清空全部")
+        btn_clear.setStyleSheet("background:#1a1a1a;border:1px solid #3a3a3a;color:#bbbbbb;padding:5px 12px;border-radius:4px;font-size:11px")
+        btn_clear.clicked.connect(self._clear_all_labels)
+        btn_row.addWidget(btn_clear)
+        layout.addLayout(btn_row)
+
+        btn_save = QPushButton("💾 保存标签到文件")
+        btn_save.setStyleSheet(
+            "QPushButton{background:#1e3a5f;border:1px solid #38bdf8;color:#38bdf8;padding:8px 16px;border-radius:6px;font-weight:bold;font-size:13px}"
+            "QPushButton:hover{background:#2563eb;color:#fff}"
+        )
+        btn_save.clicked.connect(self._save_labels)
+        layout.addWidget(btn_save)
+
+        shortcut_label = QLabel("快捷键: 0=正常模式 1=异常模式 S=保存 Del=删除选中 Esc=取消标记")
+        shortcut_label.setStyleSheet("color:#444444;font-size:10px;padding:4px")
+        shortcut_label.setWordWrap(True)
+        layout.addWidget(shortcut_label)
+
+        layout.addStretch()
+        return panel
 
     def _apply_theme(self):
         self.setStyleSheet(STYLE)
@@ -316,6 +463,12 @@ class Annotator(QMainWindow):
             self.data_dir = Path(d)
             self.dir_edit.setText(str(self.data_dir))
             self._refresh_file_combo()
+
+    def _browse_label_dir(self):
+        d = QFileDialog.getExistingDirectory(self, "选择标签保存目录", str(self.label_dir))
+        if d:
+            self.label_dir = Path(d)
+            self.label_dir_edit.setText(str(self.label_dir))
 
     def _refresh_file_combo(self):
         self.file_combo.blockSignals(True)
@@ -348,7 +501,13 @@ class Annotator(QMainWindow):
         if idx < self.file_combo.count() - 1:
             self.file_combo.setCurrentIndex(idx + 1)
 
+    def _extract_file_id(self, filepath):
+        stem = Path(filepath).stem
+        m = re.search(r"(\d+)", stem)
+        return m.group(1) if m else stem
+
     def _load_data(self, filepath):
+        self._cancel_marking()
         try:
             self.dataframe = read_csv_fixed(filepath)
         except Exception as e:
@@ -358,10 +517,71 @@ class Annotator(QMainWindow):
         self.selected_columns.clear()
         n_rows, n_cols = self.dataframe.shape
         self.info_label.setText(f"{Path(filepath).name}  |  {n_rows} 行 × {n_cols} 列")
+
+        self._load_labels()
         self._build_column_ui()
         self._auto_select_defaults()
         self._update_plot()
         self._update_legend()
+        self._update_label_table()
+
+    def _load_labels(self):
+        label_dir = Path(self.label_dir_edit.text())
+        fid = self._extract_file_id(self.current_file)
+        candidate_paths = [
+            label_dir / f"{fid}_clean.txt",
+            label_dir / f"{Path(self.current_file).stem}_labels.txt",
+            label_dir / f"{fid}_labels.txt",
+        ]
+        self.labels = []
+        for lp in candidate_paths:
+            if lp.exists():
+                try:
+                    data = np.loadtxt(str(lp), delimiter=',', skiprows=1, dtype=np.int32)
+                    if data.ndim == 1:
+                        data = data.reshape(1, -1)
+                    for row in data:
+                        if len(row) >= 3:
+                            self.labels.append((int(row[0]), int(row[1]), int(row[2])))
+                    if self.labels:
+                        status_counts = {}
+                        for _, _, s in self.labels:
+                            status_counts[s] = status_counts.get(s, 0) + 1
+                        self.mark_info.setText(
+                            f"已加载 {len(self.labels)} 个区间 "
+                            + " ".join(f"状态{s}={c}" for s, c in sorted(status_counts.items()))
+                            + f"  ({lp.name})"
+                        )
+                except Exception:
+                    pass
+                break
+
+        if not self.labels:
+            self.mark_info.setText("就绪 — 按住鼠标左键在图表上拖拽标记区间")
+
+    def _save_labels(self):
+        if self.dataframe is None:
+            QMessageBox.warning(self, "提示", "请先加载数据文件")
+            return
+
+        label_dir = Path(self.label_dir_edit.text())
+        if not label_dir.exists():
+            label_dir.mkdir(parents=True, exist_ok=True)
+
+        fid = self._extract_file_id(self.current_file)
+        save_path = label_dir / f"{fid}_clean.txt"
+
+        sorted_labels = sorted(self.labels, key=lambda x: x[0])
+
+        with open(save_path, 'w', encoding='utf-8') as f:
+            f.write("start_index,end_index,status\n")
+            for start, end, status in sorted_labels:
+                f.write(f"{start},{end},{status}\n")
+
+        self.mark_info.setText(f"已保存 {len(self.labels)} 个区间 → {save_path.name}")
+        self.mark_info.setStyleSheet("color:#4ade80;font-size:11px;padding:2px 4px;background:#0d0d0d;border-radius:4px")
+        QMessageBox.information(self, "保存成功",
+            f"已保存 {len(self.labels)} 个标注区间\n→ {save_path}")
 
     def _build_column_ui(self):
         while self.col_layout.count():
@@ -417,7 +637,7 @@ class Annotator(QMainWindow):
 
     def _update_plot(self):
         self.figure.clear()
-        if self.dataframe is None or not self.selected_columns:
+        if self.dataframe is None:
             self.canvas.draw_idle()
             return
 
@@ -428,23 +648,62 @@ class Annotator(QMainWindow):
             spine.set_color('#2a2a2a')
             spine.set_linewidth(0.5)
         ax.grid(True, alpha=0.08, color='#ffffff', linewidth=0.5)
-        ax.set_xlabel('行索引', color='#666666', fontsize=9)
+        ax.set_xlabel('行号 (1-based)', color='#666666', fontsize=9)
         ax.set_ylabel('值', color='#666666', fontsize=9)
 
-        x = np.arange(len(self.dataframe))
-        sorted_cols = sorted(self.selected_columns)
-        for i, cname in enumerate(sorted_cols):
-            vals = pd.to_numeric(self.dataframe[cname], errors='coerce')
-            if vals.isna().all():
-                continue
-            ax.plot(x, vals.values, linewidth=0.6,
-                    color=COLORS[i % len(COLORS)], label=cname, alpha=0.88)
+        n_rows = len(self.dataframe)
+        x = np.arange(1, n_rows + 1)
+
+        if self.selected_columns:
+            sorted_cols = sorted(self.selected_columns)
+            for i, cname in enumerate(sorted_cols):
+                vals = pd.to_numeric(self.dataframe[cname], errors='coerce')
+                if vals.isna().all():
+                    continue
+                ax.plot(x, vals.values, linewidth=0.6,
+                        color=COLORS[i % len(COLORS)], label=cname, alpha=0.88)
 
         ax.set_title(Path(self.current_file).name, color='#999999',
                      fontsize=12, fontweight='bold', pad=10)
 
+        self._draw_label_spans(ax)
+
         self.figure.tight_layout(pad=1.5)
         self.canvas.draw_idle()
+
+    def _draw_label_spans(self, ax):
+        for span in self.label_spans:
+            try:
+                span.remove()
+            except Exception:
+                pass
+        self.label_spans.clear()
+
+        for i, (start, end, status) in enumerate(self.labels):
+            color = '#ef4444' if status == 1 else '#22c55e'
+            alpha = 0.25 if i != self.selected_label_idx else 0.55
+            span = ax.axvspan(start, end, alpha=alpha, color=color,
+                              edgecolor=color if i == self.selected_label_idx else 'none',
+                              linewidth=1.5 if i == self.selected_label_idx else 0)
+            self.label_spans.append(span)
+
+            mid = (start + end) / 2
+            y_min, y_max = ax.get_ylim()
+            label_text = "△" if status == 1 else "○"
+            txt = ax.text(mid, y_max * 0.95, label_text,
+                          ha='center', va='top', fontsize=14,
+                          color=color, alpha=0.8,
+                          fontweight='bold' if i == self.selected_label_idx else 'normal')
+            self.label_spans.append(txt)
+
+        if self.marking and self.drag_start is not None:
+            current = self.drag_end if self.drag_end is not None else self.drag_start + 0.5
+            x0 = min(self.drag_start, current)
+            x1 = max(self.drag_start, current)
+            color = '#ef4444' if self.label_status == 1 else '#22c55e'
+            span = ax.axvspan(x0, x1, alpha=0.35, color=color, linewidth=1,
+                              edgecolor=color, linestyle='--')
+            self.label_spans.append(span)
 
     def _update_legend(self):
         while self.legend_layout.count():
@@ -458,6 +717,223 @@ class Annotator(QMainWindow):
             self.legend_layout.addWidget(item)
 
         self.legend_layout.addStretch()
+
+    def _on_tab_changed(self, idx):
+        if idx == 1:
+            self.canvas.setFocusPolicy(Qt.StrongFocus)
+            self.canvas.setFocus()
+
+    def _set_label_mode(self, mode_id):
+        self.label_status = mode_id
+        status_text = "异常 (1)" if mode_id == 1 else "正常 (0)"
+        color = "#ef4444" if mode_id == 1 else "#4ade80"
+        self.mark_info.setText(f"模式: {status_text} — 按住鼠标左键在图表上拖拽标记区间")
+        self.mark_info.setStyleSheet(f"color:{color};font-size:11px;padding:2px 4px;background:#0d0d0d;border-radius:4px")
+
+    def _on_canvas_press(self, event):
+        if self.dataframe is None:
+            return
+        if event.inaxes is None:
+            return
+        if event.button != 1:
+            return
+        if self.toolbar.mode != '':
+            return
+
+        xdata = event.xdata
+        if xdata is None:
+            return
+
+        self.marking = True
+        self.drag_start = int(round(xdata))
+        self.drag_start = max(1, min(self.drag_start, len(self.dataframe)))
+        self.drag_end = None
+
+        self._update_plot()
+
+    def _on_canvas_motion(self, event):
+        if not self.marking:
+            return
+        if event.inaxes is None:
+            return
+        if event.xdata is None:
+            return
+
+        xdata = int(round(event.xdata))
+        xdata = max(1, min(xdata, len(self.dataframe)))
+        self.drag_end = xdata
+
+        self._update_plot()
+
+    def _on_canvas_release(self, event):
+        if not self.marking:
+            return
+        if event.inaxes is None and event.xdata is None:
+            self._cancel_marking()
+            return
+        if event.button != 1:
+            self._cancel_marking()
+            return
+
+        xdata = event.xdata
+        if xdata is None:
+            self._cancel_marking()
+            return
+
+        end = int(round(xdata))
+        end = max(1, min(end, len(self.dataframe)))
+
+        start = self.drag_start
+        self.marking = False
+        self.drag_start = None
+        self.drag_end = None
+
+        if start is None or end is None:
+            self._update_plot()
+            return
+
+        if abs(start - end) < 1:
+            self.mark_info.setText("区间太短 (至少1行)，已取消")
+            self.mark_info.setStyleSheet("color:#fbbf24;font-size:11px;padding:2px 4px;background:#0d0d0d;border-radius:4px")
+            self._update_plot()
+            return
+
+        if start > end:
+            start, end = end, start
+
+        self._add_label_interval(start, end, self.label_status)
+        self._update_plot()
+
+    def _add_label_interval(self, start, end, status):
+        self.labels.append((start, end, status))
+        self.selected_label_idx = len(self.labels) - 1
+        self._update_label_table()
+        status_text = "异常" if status == 1 else "正常"
+        self.mark_info.setText(f"已添加: [{start}, {end}] {status_text} ({end - start + 1} 行)")
+        self.mark_info.setStyleSheet("color:#4ade80;font-size:11px;padding:2px 4px;background:#0d0d0d;border-radius:4px")
+
+    def _update_label_table(self):
+        self.label_table.setRowCount(0)
+        self.label_table.setRowCount(len(self.labels))
+
+        for i, (start, end, status) in enumerate(self.labels):
+            idx_item = QTableWidgetItem(str(i + 1))
+            idx_item.setTextAlignment(Qt.AlignCenter)
+            self.label_table.setItem(i, 0, idx_item)
+
+            start_item = QTableWidgetItem(str(start))
+            self.label_table.setItem(i, 1, start_item)
+
+            end_item = QTableWidgetItem(str(end))
+            self.label_table.setItem(i, 2, end_item)
+
+            status_text = "异常" if status == 1 else "正常"
+            status_item = QTableWidgetItem(status_text)
+            status_item.setForeground(QColor("#ef4444" if status == 1 else "#4ade80"))
+            self.label_table.setItem(i, 3, status_item)
+
+            length_item = QTableWidgetItem(str(end - start + 1))
+            self.label_table.setItem(i, 4, length_item)
+
+        self.label_count_label.setText(f"共 {len(self.labels)} 个区间")
+
+        if self.selected_label_idx >= 0 and self.selected_label_idx < len(self.labels):
+            self.label_table.selectRow(self.selected_label_idx)
+
+    def _on_label_selection_changed(self):
+        selected = self.label_table.selectedItems()
+        if selected:
+            self.selected_label_idx = selected[0].row()
+        else:
+            self.selected_label_idx = -1
+        self._update_plot()
+
+    def _on_label_double_clicked(self, row, col):
+        if 0 <= row < len(self.labels):
+            start, end, status = self.labels[row]
+            self.canvas.setFocus()
+            ax = self.figure.axes[0] if self.figure.axes else None
+            if ax is not None:
+                x_range = end - start + 1
+                padding = max(x_range * 0.3, 10)
+                ax.set_xlim(start - padding, end + padding)
+                self.canvas.draw_idle()
+
+    def _delete_selected_label(self):
+        selected = self.label_table.selectedItems()
+        if not selected:
+            QMessageBox.information(self, "提示", "请先在表格中选中要删除的区间")
+            return
+        row = selected[0].row()
+        if 0 <= row < len(self.labels):
+            removed = self.labels.pop(row)
+            self.selected_label_idx = -1
+            self.mark_info.setText(f"已删除: [{removed[0]}, {removed[1]}]")
+            self.mark_info.setStyleSheet("color:#fbbf24;font-size:11px;padding:2px 4px;background:#0d0d0d;border-radius:4px")
+            self._update_label_table()
+            self._update_plot()
+
+    def _clear_all_labels(self):
+        if not self.labels:
+            return
+        reply = QMessageBox.question(self, "确认清空",
+            f"确定要清空全部 {len(self.labels)} 个标注区间吗？",
+            QMessageBox.Yes | QMessageBox.No)
+        if reply == QMessageBox.Yes:
+            self.labels.clear()
+            self.selected_label_idx = -1
+            self.mark_info.setText("已清空全部标注区间")
+            self.mark_info.setStyleSheet("color:#64748b;font-size:11px;padding:2px 4px;background:#0d0d0d;border-radius:4px")
+            self._update_label_table()
+            self._update_plot()
+
+    def _cancel_marking(self):
+        self.marking = False
+        self.drag_start = None
+        self.drag_end = None
+
+    def keyPressEvent(self, event: QKeyEvent):
+        key = event.key()
+
+        if key == Qt.Key_Escape:
+            if self.marking:
+                self._cancel_marking()
+                self.mark_info.setText("已取消标记")
+                self.mark_info.setStyleSheet("color:#64748b;font-size:11px;padding:2px 4px;background:#0d0d0d;border-radius:4px")
+                self._update_plot()
+                return
+
+        if key == Qt.Key_Delete or key == Qt.Key_Backspace:
+            self._delete_selected_label()
+            return
+
+        if key == Qt.Key_0:
+            self.radio_normal.setChecked(True)
+            return
+
+        if key == Qt.Key_1:
+            self.radio_anomaly.setChecked(True)
+            return
+
+        if key == Qt.Key_S and event.modifiers() & Qt.ControlModifier:
+            self._save_labels()
+            return
+
+        if key == Qt.Key_H:
+            help_text = (
+                "快捷键:\n"
+                "  0        - 切换正常模式 (状态=0)\n"
+                "  1        - 切换异常模式 (状态=1)\n"
+                "  Ctrl+S   - 保存标签到文件\n"
+                "  Del      - 删除选中的区间\n"
+                "  Esc      - 取消当前拖拽标记\n"
+                "  鼠标拖拽  - 在图表上按住左键拖拽标记区间\n"
+                "  双击表格  - 导航跳转到对应区间"
+            )
+            QMessageBox.information(self, "快捷键帮助", help_text)
+            return
+
+        super().keyPressEvent(event)
 
 
 def main():

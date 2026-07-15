@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+*.pyo
+.idea/
+best_model.pth
+results/
+tune_results/
+arch_results/
+*.png

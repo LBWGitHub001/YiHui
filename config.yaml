@@ -1,92 +1,38 @@
-# ============================================================
-# 全局配置文件 (YAML)
-# 集中管理所有超参数、路径、模型结构参数。
-# 修改参数只需改此文件，所有模块自动同步。
-# ============================================================
-
-# ----------------------------------------------------------
-# 路径配置 — 数据目录、模型保存路径、结果输出路径
-# ----------------------------------------------------------
 paths:
-  # 数据根目录，包含 data/ 和 labels/ 子目录
-  data_dir: "cleaned_data"
-  # 数据子目录名称
-  data_subdir: "data"
-  label_subdir: "labels"
-  # 数据文件名模板 ({fid} 会被替换为文件编号)
-  data_file_pattern: "{fid}_selected.csv"
-  label_file_pattern: "{fid}_clean.txt"
-  # 模型保存路径
-  model_path: "best_model.pth"
-  # 结果可视化输出目录
-  result_dir: "results"
-
-# ----------------------------------------------------------
-# CSV 读取参数
-# ----------------------------------------------------------
+  data_dir: cleaned_data
+  data_subdir: data
+  label_subdir: labels
+  data_file_pattern: '{fid}_selected.csv'
+  label_file_pattern: '{fid}_clean.txt'
+  model_path: best_model.pth
+  result_dir: results
 csv:
-  delimiter: ","
-  skiprows: 1           # 跳过表头行
-
-# ----------------------------------------------------------
-# 滑窗参数 — 控制时序数据的窗口切分方式
-# ----------------------------------------------------------
+  delimiter: ','
+  skiprows: 1
 window:
-  # 窗口大小 (时间步数)，每个样本包含 window_size 个连续时间点
-  size: 32
-  # 窗口滑动步长，决定相邻窗口重叠程度 (重叠 = size - stride)
-  stride: 10
-
-# ----------------------------------------------------------
-# 模型架构 — MultiBranchMLP 分支和融合层配置
-# ----------------------------------------------------------
+  size: 16
+  stride: 5
 model:
-  # 每个分支 MLP 的隐藏层维度
-  # branch_input = window_size * 3 = 96 → 64 → 48
-  branch_hidden: [64, 48]
-  # 融合层 MLP 的隐藏层维度
-  # merge_input = 4 分支 × 48 = 192 → 128 → 64 → window_size * 2
-  merge_hidden: [128, 64]
-  # Dropout 比率 (0.0 ~ 1.0)
-  dropout: 0.3
-  # 分类类别数 (正常 0 / 敲击 1)
+  branch_hidden:
+  - 64
+  - 48
+  merge_hidden:
+  - 128
+  - 64
+  dropout: 0.13392644288929365
   num_classes: 2
-  # 激活函数: relu, gelu, leaky_relu, silu, elu, tanh
-  activation: "relu"
-  # 归一化方式: batch (BatchNorm1d), layer (LayerNorm), none
-  normalization: "batch"
-
-# ----------------------------------------------------------
-# 训练参数 — 优化器、调度器、早停等
-# ----------------------------------------------------------
 training:
-  # 随机种子，影响数据划分和参数初始化
   seed: 42
-  # 训练集 / 验证集划分比例 (测试集 = 1 - train - val)
   train_ratio: 0.7
   val_ratio: 0.15
-  # 批次大小
-  batch_size: 64
-  # 数据加载器并行进程数 (0 = 主进程加载)
+  batch_size: 128
   num_workers: 0
-  # 训练总轮数
   epochs: 80
-  # 初始学习率
-  learning_rate: 0.001
-  # AdamW 权重衰减系数 (L2 正则化强度)
-  weight_decay: 0.0001
-  # 早停耐心值 — 连续 patience 个 epoch 验证损失不降则停止
-  early_stop_patience: 10
-  # ReduceLROnPlateau 调度器参数
-  scheduler_factor: 0.5     # 学习率衰减因子 (lr *= factor)
-  scheduler_patience: 5     # 连续几个 epoch 无改善后衰减学习率
-
-# ----------------------------------------------------------
-# 推理/评估参数 — 预测时的阈值和评估配置
-# ----------------------------------------------------------
+  learning_rate: 0.0014856360614407607
+  weight_decay: 0.0005090939660799943
+  early_stop_patience: 8
+  scheduler_factor: 0.5
+  scheduler_patience: 5
 inference:
-  # 区间投票阈值 — 区间内平均概率 >= 此值则判定为敲击
-  # 调高降低误报率，调低提高召回率
-  vote_threshold: 0.5
-  # 推理批次大小 (可比训练 batch_size 大，无梯度)
+  vote_threshold: 0.5361970049796159
   batch_size: 64
