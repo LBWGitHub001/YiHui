@@ -109,24 +109,24 @@ def plot_single_file(fid, model, device, save_dir, g_means, g_stds):
                              gridspec_kw={'height_ratios': [1.2, 1.2, 1]})
     x = np.arange(n_points)
     colors_xyz = ['#38bdf8', '#f472b6', '#34d399']
-    labels_axis = ['X', 'Y', 'Z']
 
-    # 四组特征的定义: (列索引, 标题, y轴标签, 子图位置)
     feature_panels = [
-        ([0, 1, 2],  'Acceleration Amplitude', 'Accel Amp (g)',        (0, 0)),
-        ([3, 4, 5],  'Velocity Amplitude',     'Vel Amp (mm/s)',       (0, 1)),
-        ([6, 8, 10], 'Pulse Coefficient',      'Pulse Coeff',          (1, 0)),
-        ([7, 9, 11], 'Velocity RMS',            'Vel RMS (mm/s)',       (1, 1)),
+        ([0, 1],       'Acceleration Amplitude', 'Accel Amp (g)',        (0, 0), ['X', 'Z']),
+        ([2, 3, 4],    'Velocity Amplitude',     'Vel Amp (mm/s)',       (0, 1), ['X', 'Y', 'Z']),
+        ([5, 7, 9],    'Pulse Coefficient',      'Pulse Coeff',          (1, 0), ['X', 'Y', 'Z']),
+        ([6, 8, 10],   'Velocity RMS',           'Vel RMS (mm/s)',       (1, 1), ['X', 'Y', 'Z']),
     ]
 
-    for cols, title, ylabel, (row, col) in feature_panels:
+    for cols, title, ylabel, (row, col), axis_labels in feature_panels:
         ax = axes[row, col]
-        for ci, (cidx, lbl, clr) in enumerate(zip(cols, labels_axis, colors_xyz)):
+        for ci, cidx in enumerate(cols):
+            clr = colors_xyz[ci % len(colors_xyz)]
+            lbl = axis_labels[ci]
             ax.plot(x, values[:, cidx], color=clr, linewidth=0.7, alpha=0.9,
                     label=f'{lbl}')
         # 标注敲击区域
         for start, end, status in seg_labels:
-            if status == 1:
+            if status != 0:
                 ax.axvspan(start - 1, end - 1, alpha=0.12, color='#ef4444')
         ax.set_ylabel(ylabel, fontsize=10)
         ax.legend(loc='upper right', fontsize=7, ncol=3)
@@ -163,9 +163,9 @@ def plot_single_file(fid, model, device, save_dir, g_means, g_stds):
 
     # ---- 预测 vs 真值 ----
     ax_gt = axes[2, 1]
-    ax_gt.fill_between(x, 0.2, 0.8, where=point_labels == 1, alpha=0.7,
+    ax_gt.fill_between(x, 0.2, 0.8, where=point_labels != 0, alpha=0.7,
                        color='#22c55e', label='Ground Truth', step='mid')
-    ax_gt.fill_between(x, 1.2, 1.8, where=point_pred == 1, alpha=0.7,
+    ax_gt.fill_between(x, 1.2, 1.8, where=point_pred != 0, alpha=0.7,
                        color='#38bdf8', label='Prediction', step='mid')
     ax_gt.set_ylim(0, 2)
     ax_gt.set_yticks([0.5, 1.5])
