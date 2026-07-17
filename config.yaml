@@ -22,9 +22,9 @@ data:
   - [6, 8, 10]
 window:
   size: 32
-  stride: 1
+  stride: 4
 model:
-  backbone: rnn
+  backbone: mlp
   branch_hidden:
   - 64
   - 48
